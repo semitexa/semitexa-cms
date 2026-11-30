@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace Semitexa\Cms\Application\Service\Job;
+namespace Semitexa\Cms\Application\Job\Content;
 
 use Semitexa\Cms\Application\Service\TranslationDrain;
 use Semitexa\Core\Attribute\AsService;
