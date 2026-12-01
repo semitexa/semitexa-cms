@@ -16,7 +16,7 @@
         "semitexa/prompt": "*",
         "semitexa/authorization": "*",
         "semitexa/orm": "*",
-        "semitexa/scheduler": "*",
+        "semitexa/scheduler": ">=2026.12.01.0453 || dev-master",
         "semitexa/os": ">=2026.09.10.0641 || dev-master",
         "semitexa/weave": "*",
         "semitexa/ssr": ">=2026.10.29.1052 || dev-master",
@@ -46,7 +46,7 @@
             "floors": {
                 "semitexa/os": "2026.09.10.0641",
                 "semitexa/ssr": "2026.10.29.1052",
-                "semitexa/scheduler": "next"
+                "semitexa/scheduler": "2026.12.01.0453"
             }
         }
     },
