@@ -9,11 +9,11 @@ use Semitexa\Cms\Domain\Model\Place;
 use Semitexa\Weave\Domain\Enum\NodeKind;
 use Semitexa\Core\Attribute\AsService;
 use Semitexa\Core\Attribute\InjectAsReadonly;
-use Semitexa\Llm\Attribute\AsAiSkill;
-use Semitexa\Llm\Domain\Contract\InvocableSkillInterface;
-use Semitexa\Llm\Domain\Enum\AiArgumentPolicy;
-use Semitexa\Llm\Domain\Enum\AiConfirmationMode;
-use Semitexa\Llm\Domain\Enum\AiRiskLevel;
+use Semitexa\Core\Tool\AsTool;
+use Semitexa\Core\Tool\ToolConfirmation;
+use Semitexa\Core\Tool\ToolInterface;
+use Semitexa\Core\Tool\ToolCall;
+use Semitexa\Core\Tool\ToolResult;
 
 /**
  * What of this site a person may edit, answered in a conversation.
@@ -30,23 +30,22 @@ use Semitexa\Llm\Domain\Enum\AiRiskLevel;
  * It answers rather than raising a window, so it is NOT on the `ui` channel.
  */
 #[AsService]
-#[AsAiSkill(
+#[AsTool(
     name: 'content-list',
     summary: 'List the pages and collections of this site that can be edited.',
     useWhen: 'The user asks what content exists — "which pages do we have", "show me the events", "що в нас на сайті". Pass `collection` with a collection ref to page through its rows, `page` to move between pages, and `search` to narrow by title.',
     avoidWhen: 'They want to open one specific record for editing (use Content), or to change something.',
-    riskLevel: AiRiskLevel::Low,
-    confirmation: AiConfirmationMode::Never,
-    argumentPolicy: AiArgumentPolicy::Allowlisted,
+    destructive: false,
+    confirmation: ToolConfirmation::Never,
     exposeArguments: ['collection', 'search', 'page'],
     argumentHints: [
         'collection' => 'Ref of a collection to open, exactly as listed (e.g. "regmus:events"). Omit to list the whole map.',
         'search' => 'Narrow to titles containing this text.',
         'page' => 'Page number when a collection has more rows than fit at once.',
     ],
-    channels: ['console', 'telegram', 'web'],
+    surfaces: ['console', 'telegram', 'web'],
 )]
-final class ContentListSkill implements InvocableSkillInterface
+final class ContentListSkill implements ToolInterface
 {
     /** A conversation is not a grid: enough rows to recognise one, not to browse. */
     private const PER_PAGE = 20;
@@ -57,6 +56,16 @@ final class ContentListSkill implements InvocableSkillInterface
     #[InjectAsReadonly]
     protected ContentSurfaceRegistry $surfaces;
 
+    public function call(array $arguments, ToolCall $call): ToolResult
+    {
+        // invoke() takes what the old skill executor let through: scalars and null.
+        /** @var array<string, scalar|null> $scalars */
+        $scalars = array_filter($arguments, static fn (mixed $value): bool => $value === null || is_scalar($value));
+
+        return ToolResult::text($this->invoke($scalars));
+    }
+
+    /** @param array<string, scalar|null> $arguments */
     public function invoke(array $arguments): string
     {
         $search = trim((string) ($arguments['search'] ?? ''));
