@@ -46,7 +46,9 @@
             "floors": {
                 "semitexa/os": "2026.09.10.0641",
                 "semitexa/ssr": "2026.10.29.1052",
-                "semitexa/scheduler": "2026.12.01.0453"
+                "semitexa/scheduler": "2026.12.01.0453",
+                "semitexa/core": "next",
+                "semitexa/llm": "next"
             }
         }
     },
