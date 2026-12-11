@@ -1,6 +1,6 @@
 {
     "name": "semitexa/cms",
-    "description": "Semitexa CMS — a site as a map of places: pages that open an editor, collections that open a grid",
+    "description": "Semitexa CMS \u2014 a site as a map of places: pages that open an editor, collections that open a grid",
     "type": "semitexa-module",
     "license": "MIT",
     "authors": [
@@ -12,7 +12,7 @@
     "require": {
         "php": "^8.4",
         "semitexa/core": ">=2026.12.10.1734 || dev-master",
-        "semitexa/assistant": "*",
+        "semitexa/assistant": ">=2026.12.11.0646 || dev-master",
         "semitexa/llm": ">=2026.12.10.1734 || dev-master",
         "semitexa/prompt": "*",
         "semitexa/authorization": "*",
@@ -50,7 +50,7 @@
                 "semitexa/scheduler": "2026.12.01.0453",
                 "semitexa/core": "2026.12.10.1734",
                 "semitexa/llm": "2026.12.10.1734",
-                "semitexa/assistant": "next"
+                "semitexa/assistant": "2026.12.11.0646"
             }
         }
     },
