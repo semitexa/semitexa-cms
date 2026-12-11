@@ -11,7 +11,7 @@ use Semitexa\Cms\Domain\Model\ContentSeo;
 use Semitexa\Core\Attribute\AsService;
 use Semitexa\Core\Attribute\InjectAsReadonly;
 use Semitexa\Llm\Application\Service\LlmProviderResolver;
-use Semitexa\Llm\Application\Service\Planner;
+use Semitexa\Assistant\Application\Service\Planner;
 use Semitexa\Llm\Domain\Model\LlmRequest;
 use Semitexa\Prompt\Application\Service\PromptRenderer;
 use Semitexa\Prompt\Domain\Contract\PromptRepositoryInterface;
