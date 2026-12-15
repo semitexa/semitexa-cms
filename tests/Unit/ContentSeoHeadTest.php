@@ -197,6 +197,34 @@ final class ContentSeoHeadTest extends TestCase
         );
     }
 
+    /**
+     * idea-jsonld-null-or-empty-value-refused: a graph stored before the writer
+     * pruned it, or typed by hand, prints without its null and empty members.
+     */
+    #[Test]
+    public function null_and_empty_members_are_not_printed(): void
+    {
+        $this->seed('demo:article:welcome', ['jsonLd' => '{"@type":"Article","headline":"H","author":null,"image":"","sameAs":[]}']);
+
+        $this->head->apply('demo:article:welcome');
+        $html = $this->head->extraTags();
+
+        self::assertStringContainsString('{"@type":"Article","headline":"H"}', $html);
+        self::assertStringNotContainsString('author', $html);
+    }
+
+    #[Test]
+    public function a_graph_with_an_empty_type_is_not_printed(): void
+    {
+        $this->seed('demo:article:welcome', ['canonical' => 'https://example.test/welcome', 'jsonLd' => '{"@type":"","name":"X"}']);
+
+        $this->head->apply('demo:article:welcome');
+        $html = $this->head->extraTags();
+
+        self::assertStringContainsString('rel="canonical"', $html, 'the head prints, only the graph is held back');
+        self::assertStringNotContainsString('ld+json', $html);
+    }
+
     /** Structured data a crawler cannot parse is a liability; absence is not. */
     #[Test]
     public function structured_data_that_does_not_parse_is_dropped(): void

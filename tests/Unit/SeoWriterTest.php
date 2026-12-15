@@ -12,6 +12,7 @@ use Semitexa\Cms\Domain\Model\ContentBlock;
 use Semitexa\Cms\Domain\Model\ContentDraft;
 use Semitexa\Cms\Domain\Model\ContentField;
 use Semitexa\Cms\Domain\Model\ContentSeo;
+use Semitexa\Core\Log\LoggerInterface;
 use Semitexa\Llm\Application\Service\LlmProviderResolver;
 use Semitexa\Llm\Domain\Contract\LlmProviderInterface;
 use Semitexa\Llm\Domain\Model\LlmRequest;
@@ -116,6 +117,33 @@ final class SeoWriterTest extends TestCase
 
         self::assertStringContainsString('"@type":"Museum"', $seo->jsonLd);
         self::assertStringContainsString('Краєзнавчий музей', $seo->jsonLd, 'stored unescaped, ready for a script tag');
+    }
+
+    /**
+     * idea-jsonld-null-or-empty-value-refused: a model fills a field it has no
+     * value for with null or ''. That is an error on the page, so it is cut
+     * before storing, and the cut is logged by path.
+     */
+    #[Test]
+    public function null_and_empty_members_are_cut_from_structured_data_and_logged(): void
+    {
+        $seo = $this->writer('{"description":"d","jsonLd":{"@context":"https://schema.org","@type":"Article","headline":"H","author":null,"image":"","sameAs":[]}}')
+            ->write(new ContentSeo(ref: 'page:about'), $this->draft(), 'h');
+
+        self::assertSame('{"@context":"https://schema.org","@type":"Article","headline":"H"}', $seo->jsonLd);
+        self::assertCount(1, $this->warnings());
+        self::assertSame(['$.author: null', '$.image: empty string', '$.sameAs: empty'], $this->warnings()[0][1]['paths']);
+        self::assertSame('page:about', $this->warnings()[0][1]['ref']);
+    }
+
+    #[Test]
+    public function structured_data_with_an_empty_type_is_not_stored(): void
+    {
+        $seo = $this->writer('{"description":"d","jsonLd":{"@type":"","name":"X"}}')
+            ->write(new ContentSeo(ref: 'page:about'), $this->draft(), 'h');
+
+        self::assertSame('', $seo->jsonLd);
+        self::assertSame(['$.@type: empty'], $this->warnings()[0][1]['paths'] ?? null);
     }
 
     #[Test]
@@ -293,8 +321,38 @@ final class SeoWriterTest extends TestCase
         (new \ReflectionProperty(SeoWriter::class, 'providers'))
             ->setValue($writer, (new LlmProviderResolver())->withProvider($provider));
         (new \ReflectionProperty(SeoWriter::class, 'prompts'))->setValue($writer, $this->catalog());
+        $this->log = new class implements LoggerInterface {
+            /** @var list<array{string, array<string, mixed>}> */
+            public array $warnings = [];
+
+            public function warning(string $message, array $context = []): void
+            {
+                $this->warnings[] = [$message, $context];
+            }
+
+            public function error(string $message, array $context = []): void {}
+
+            public function critical(string $message, array $context = []): void {}
+
+            public function info(string $message, array $context = []): void {}
+
+            public function notice(string $message, array $context = []): void {}
+
+            public function debug(string $message, array $context = []): void {}
+        };
+        (new \ReflectionProperty(SeoWriter::class, 'logger'))->setValue($writer, $this->log);
 
         return $writer;
+    }
+
+    /** @var LoggerInterface&object{warnings: list<array{string, array<string, mixed>}>} */
+    private LoggerInterface $log;
+
+    /** @return list<array{string, array<string, mixed>}> */
+    private function warnings(): array
+    {
+        /** @var list<array{string, array<string, mixed>}> */
+        return $this->log->warnings ?? [];
     }
 
     public function rememberPrompt(string $system): void
