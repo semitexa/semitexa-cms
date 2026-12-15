@@ -6,6 +6,7 @@ namespace Semitexa\Cms\Tests\Unit;
 
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
+use Semitexa\Core\Support\CoroutineLocal;
 use Semitexa\Cms\Application\Service\ContentSeoHead;
 use Semitexa\Cms\Application\Service\SeoStore;
 use Semitexa\Orm\Domain\Model\ConnectionConfig;
@@ -25,6 +26,12 @@ use Semitexa\Ssr\Application\Service\Seo\SeoMeta;
  */
 final class ContentSeoHeadTest extends TestCase
 {
+    /** The CoroutineLocal keys SeoMeta and the head write. */
+    private const SHARED_KEYS = ['__seo_meta', '__seo_title', '__seo_title_suffix', '__seo_title_prefix', 'cms.seo.applied'];
+
+    /** @var array<string, mixed> */
+    private array $sharedBefore = [];
+
     private SeoStore $store;
     private ContentSeoHead $head;
 
@@ -52,15 +59,26 @@ final class ContentSeoHeadTest extends TestCase
 
         // Both stores are request-scoped and neither is reset between tests by
         // anything else; a leaked title is what makes the never-overwrite cases
-        // pass for the wrong reason.
+        // pass for the wrong reason. In the CLI they are process-wide, so what
+        // was there before is kept and put back.
+        foreach (self::SHARED_KEYS as $key) {
+            if (CoroutineLocal::has($key)) {
+                $this->sharedBefore[$key] = CoroutineLocal::get($key);
+            }
+        }
         SeoMeta::reset();
-        \Semitexa\Core\Support\CoroutineLocal::remove('cms.seo.applied');
+        CoroutineLocal::remove('cms.seo.applied');
     }
 
     protected function tearDown(): void
     {
         SeoMeta::reset();
-        \Semitexa\Core\Support\CoroutineLocal::remove('cms.seo.applied');
+        foreach (self::SHARED_KEYS as $key) {
+            CoroutineLocal::remove($key);
+        }
+        foreach ($this->sharedBefore as $key => $value) {
+            CoroutineLocal::set($key, $value);
+        }
     }
 
     /** @param array<string, string> $values */

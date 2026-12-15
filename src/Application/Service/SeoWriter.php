@@ -142,6 +142,9 @@ final class SeoWriter
                     $this->logger->warning('The metadata writer cut structured data a validator would flag.', ['ref' => $ref, 'paths' => $dropped, 'kept' => $graph !== null]);
                 }
                 if ($graph === null) {
+                    // A graph the model meant to give is gone: store none, or
+                    // the last one would stay under the new source hash.
+                    $out[$field] = '';
                     continue;
                 }
                 $out[$field] = (string) json_encode($graph, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);

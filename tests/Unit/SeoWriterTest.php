@@ -136,11 +136,14 @@ final class SeoWriterTest extends TestCase
         self::assertSame('page:about', $this->warnings()[0][1]['ref']);
     }
 
+    /** CodeRabbit, cms#25: a graph that prunes to nothing replaces the last one, never keeps it. */
     #[Test]
     public function structured_data_with_an_empty_type_is_not_stored(): void
     {
+        $before = new ContentSeo(ref: 'page:about', jsonLd: '{"@type":"Article","headline":"Old"}');
+        self::assertNotSame('', $before->jsonLd);
         $seo = $this->writer('{"description":"d","jsonLd":{"@type":"","name":"X"}}')
-            ->write(new ContentSeo(ref: 'page:about'), $this->draft(), 'h');
+            ->write($before, $this->draft(), 'h');
 
         self::assertSame('', $seo->jsonLd);
         self::assertSame(['$.@type: empty'], $this->warnings()[0][1]['paths'] ?? null);
