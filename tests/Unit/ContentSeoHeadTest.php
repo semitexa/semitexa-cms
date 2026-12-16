@@ -6,6 +6,7 @@ namespace Semitexa\Cms\Tests\Unit;
 
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
+use Semitexa\Core\Support\CoroutineLocal;
 use Semitexa\Cms\Application\Service\ContentSeoHead;
 use Semitexa\Cms\Application\Service\SeoStore;
 use Semitexa\Orm\Domain\Model\ConnectionConfig;
@@ -25,6 +26,12 @@ use Semitexa\Ssr\Application\Service\Seo\SeoMeta;
  */
 final class ContentSeoHeadTest extends TestCase
 {
+    /** The CoroutineLocal keys SeoMeta and the head write. */
+    private const SHARED_KEYS = ['__seo_meta', '__seo_title', '__seo_title_suffix', '__seo_title_prefix', 'cms.seo.applied'];
+
+    /** @var array<string, mixed> */
+    private array $sharedBefore = [];
+
     private SeoStore $store;
     private ContentSeoHead $head;
 
@@ -52,15 +59,26 @@ final class ContentSeoHeadTest extends TestCase
 
         // Both stores are request-scoped and neither is reset between tests by
         // anything else; a leaked title is what makes the never-overwrite cases
-        // pass for the wrong reason.
+        // pass for the wrong reason. In the CLI they are process-wide, so what
+        // was there before is kept and put back.
+        foreach (self::SHARED_KEYS as $key) {
+            if (CoroutineLocal::has($key)) {
+                $this->sharedBefore[$key] = CoroutineLocal::get($key);
+            }
+        }
         SeoMeta::reset();
-        \Semitexa\Core\Support\CoroutineLocal::remove('cms.seo.applied');
+        CoroutineLocal::remove('cms.seo.applied');
     }
 
     protected function tearDown(): void
     {
         SeoMeta::reset();
-        \Semitexa\Core\Support\CoroutineLocal::remove('cms.seo.applied');
+        foreach (self::SHARED_KEYS as $key) {
+            CoroutineLocal::remove($key);
+        }
+        foreach ($this->sharedBefore as $key => $value) {
+            CoroutineLocal::set($key, $value);
+        }
     }
 
     /** @param array<string, string> $values */
@@ -195,6 +213,34 @@ final class ContentSeoHeadTest extends TestCase
             $html,
             'JSON_HEX_TAG escapes the brackets and keeps the text',
         );
+    }
+
+    /**
+     * idea-jsonld-null-or-empty-value-refused: a graph stored before the writer
+     * pruned it, or typed by hand, prints without its null and empty members.
+     */
+    #[Test]
+    public function null_and_empty_members_are_not_printed(): void
+    {
+        $this->seed('demo:article:welcome', ['jsonLd' => '{"@type":"Article","headline":"H","author":null,"image":"","sameAs":[]}']);
+
+        $this->head->apply('demo:article:welcome');
+        $html = $this->head->extraTags();
+
+        self::assertStringContainsString('{"@type":"Article","headline":"H"}', $html);
+        self::assertStringNotContainsString('author', $html);
+    }
+
+    #[Test]
+    public function a_graph_with_an_empty_type_is_not_printed(): void
+    {
+        $this->seed('demo:article:welcome', ['canonical' => 'https://example.test/welcome', 'jsonLd' => '{"@type":"","name":"X"}']);
+
+        $this->head->apply('demo:article:welcome');
+        $html = $this->head->extraTags();
+
+        self::assertStringContainsString('rel="canonical"', $html, 'the head prints, only the graph is held back');
+        self::assertStringNotContainsString('ld+json', $html);
     }
 
     /** Structured data a crawler cannot parse is a liability; absence is not. */

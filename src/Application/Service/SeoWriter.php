@@ -10,11 +10,13 @@ use Semitexa\Cms\Domain\Model\ContentField;
 use Semitexa\Cms\Domain\Model\ContentSeo;
 use Semitexa\Core\Attribute\AsService;
 use Semitexa\Core\Attribute\InjectAsReadonly;
+use Semitexa\Core\Log\LoggerInterface;
 use Semitexa\Llm\Application\Service\LlmProviderResolver;
 use Semitexa\Assistant\Application\Service\Planner;
 use Semitexa\Llm\Domain\Model\LlmRequest;
 use Semitexa\Prompt\Application\Service\PromptRenderer;
 use Semitexa\Prompt\Domain\Contract\PromptRepositoryInterface;
+use Semitexa\Ssr\Application\Service\Seo\JsonLdCheck;
 
 /**
  * Writes a page's metadata from the page's own content.
@@ -42,6 +44,9 @@ final class SeoWriter
 
     #[InjectAsReadonly]
     protected PromptRepositoryInterface $prompts;
+
+    #[InjectAsReadonly]
+    protected LoggerInterface $logger;
 
     private ?PromptRenderer $renderer = null;
 
@@ -99,7 +104,7 @@ final class SeoWriter
             throw new \RuntimeException('The metadata writer returned something that was not JSON.');
         }
 
-        return $seo->withGenerated($this->clean($decoded, $requested), $sourceHash);
+        return $seo->withGenerated($this->clean($decoded, $requested, $seo->ref), $sourceHash);
     }
 
     /**
@@ -110,7 +115,7 @@ final class SeoWriter
      *
      * @return array<string, string>
      */
-    private function clean(array $decoded, array $requested): array
+    private function clean(array $decoded, array $requested, string $ref): array
     {
         $out = [];
 
@@ -130,7 +135,19 @@ final class SeoWriter
                 if (!is_array($parsed) || $parsed === []) {
                     continue;
                 }
-                $out[$field] = (string) json_encode($parsed, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+                // A null, '' or empty member, or a node with no @type, is an
+                // error to a validator: it is cut, and what was cut is said.
+                ['graph' => $graph, 'dropped' => $dropped] = JsonLdCheck::prune($parsed);
+                if ($dropped !== []) {
+                    $this->logger->warning('The metadata writer cut structured data a validator would flag.', ['ref' => $ref, 'paths' => $dropped, 'kept' => $graph !== null]);
+                }
+                if ($graph === null) {
+                    // A graph the model meant to give is gone: store none, or
+                    // the last one would stay under the new source hash.
+                    $out[$field] = '';
+                    continue;
+                }
+                $out[$field] = (string) json_encode($graph, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
                 continue;
             }
 

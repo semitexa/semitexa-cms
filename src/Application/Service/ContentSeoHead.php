@@ -8,7 +8,9 @@ use Semitexa\Cms\Domain\Model\ContentSeo;
 use Semitexa\Core\Attribute\AsService;
 use Semitexa\Core\Attribute\InjectAsReadonly;
 use Semitexa\Core\Support\CoroutineLocal;
+use Semitexa\Ssr\Application\Service\Seo\JsonLdCheck;
 use Semitexa\Ssr\Application\Service\Seo\SeoMeta;
+
 
 /**
  * Where the metadata the CMS holds becomes metadata a reader's browser sees.
@@ -132,9 +134,15 @@ final class ContentSeoHead
         if (!is_array($decoded) || $decoded === []) {
             return '';
         }
+        // Stored before the writer pruned, or written by hand: a null or empty
+        // member, or a node with no @type, is not printed (JsonLdCheck).
+        $graph = JsonLdCheck::prune($decoded)['graph'];
+        if ($graph === null) {
+            return '';
+        }
 
         return (string) json_encode(
-            $decoded,
+            $graph,
             JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES
             | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT,
         );
