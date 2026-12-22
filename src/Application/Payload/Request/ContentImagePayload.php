@@ -7,6 +7,7 @@ namespace Semitexa\Cms\Application\Payload\Request;
 use Semitexa\Core\Attribute\AsPublicPayload;
 use Semitexa\Core\Contract\ValidatablePayloadInterface;
 use Semitexa\Core\Http\Response\ResourceResponse;
+use Semitexa\Core\Tool\PartOfApp;
 use Semitexa\Cms\Application\Service\CmsText;
 
 /**
@@ -27,7 +28,11 @@ use Semitexa\Cms\Application\Service\CmsText;
  * capability that opens every collection an installation has is the wrong
  * capability, so the handler serves ContentImageCollection and refuses the
  * rest — an id from a private collection is a 404 here like any other.
+ *
+ * Part of no app, though its path is under the Content app's: a site that turns
+ * that app off keeps its published pages, images included.
  */
+#[PartOfApp(null)]
 #[AsPublicPayload(
     path: '/os/app/cms/media/{assetId}',
     methods: ['GET'],
