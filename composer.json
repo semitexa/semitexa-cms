@@ -48,7 +48,7 @@
                 "semitexa/os": "2026.09.10.0641",
                 "semitexa/ssr": "2026.12.16.0831",
                 "semitexa/scheduler": "2026.12.01.0453",
-                "semitexa/core": "2026.12.10.1734",
+                "semitexa/core": "next",
                 "semitexa/llm": "2026.12.10.1734",
                 "semitexa/assistant": "2026.12.11.0646"
             }

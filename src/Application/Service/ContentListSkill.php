@@ -10,6 +10,7 @@ use Semitexa\Weave\Domain\Enum\NodeKind;
 use Semitexa\Core\Attribute\AsService;
 use Semitexa\Core\Attribute\InjectAsReadonly;
 use Semitexa\Core\Tool\AsTool;
+use Semitexa\Core\Tool\PartOfApp;
 use Semitexa\Core\Tool\ToolConfirmation;
 use Semitexa\Core\Tool\ToolInterface;
 use Semitexa\Core\Tool\ToolCall;
@@ -30,6 +31,7 @@ use Semitexa\Core\Tool\ToolResult;
  * It answers rather than raising a window, so it is NOT on the `ui` channel.
  */
 #[AsService]
+#[PartOfApp(ContentEditorSkill::class)]
 #[AsTool(
     name: 'content-list',
     summary: 'List the pages and collections of this site that can be edited.',
