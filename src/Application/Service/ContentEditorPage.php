@@ -636,7 +636,8 @@ HTML;
      it is a property of the writing surface, not another field. */
   trix-toolbar{position:sticky;top:0;z-index:2;background:var(--bg);padding:2px 0 8px;margin-bottom:2px}
   trix-toolbar .trix-button-group{border:none;margin:0 10px 0 0}
-  trix-toolbar .trix-button,trix-toolbar .trix-button-group .trix-button:not(:first-child){background:transparent;border:none;width:30px;height:30px;border-radius:7px}
+  trix-toolbar .trix-button{background:transparent;border:none;width:30px;height:30px;border-radius:7px}
+  trix-toolbar .trix-button-group .trix-button:not(:first-child){border:none}
   trix-toolbar .trix-button:not(:disabled):hover{background:rgba(var(--line-rgb),.16)}
   trix-toolbar .trix-button.trix-active{background:rgba(var(--accent-rgb),.18)}
   trix-toolbar .trix-button:disabled{opacity:.25}
