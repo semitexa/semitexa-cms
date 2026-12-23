@@ -6,6 +6,7 @@ namespace Semitexa\Cms\Application\Service;
 
 use Semitexa\Cms\Domain\Model\ContentRows;
 use Semitexa\Core\Attribute\AsService;
+use Semitexa\Os\Application\Service\OsAppHead;
 
 /**
  * What the console renders when it is not editing one record.
@@ -145,19 +146,22 @@ final class ContentAnswerPage
         $collectionRef = $this->escape($collectionRef);
         $csrfToken = $this->escape($csrfToken);
         $back = '/os/app/cms?ref=' . rawurlencode($collectionRef);
+        $head = OsAppHead::html();
 
         return <<<HTML
 <!DOCTYPE html>
 <html lang="{$lang}"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{$title}</title>
-<style>body{margin:0;display:grid;place-items:center;height:100vh;background:#0f172a;color:#a8b4cc;
-font-family:ui-sans-serif,system-ui,sans-serif;font-size:13px;text-align:center;padding:24px}
-.card{max-width:420px} h1{font-size:15px;color:#e2e8f0;margin:0 0 6px} p{margin:0 0 18px;line-height:1.5}
-.row{display:flex;gap:10px;justify-content:center}
-button,a.btn{font:inherit;font-size:13px;padding:7px 14px;border-radius:6px;cursor:pointer;text-decoration:none;
-  border:1px solid rgba(148,163,184,.35);background:transparent;color:#e2e8f0}
-button{border-color:rgba(248,113,113,.5);color:#fca5a5}</style></head>
-<body><div class="card">
+{$head}
+<style>
+  body.os-app{display:grid;place-items:center;min-height:100vh;text-align:center}
+  .ask{max-width:460px}
+  .ask p{margin:8px 0 24px}
+  .row{display:flex;gap:12px;justify-content:center}
+  a.btn{display:inline-flex;align-items:center;min-height:40px;padding:0 18px;border:1px solid rgba(var(--os-line-rgb),.4);border-radius:10px;color:var(--os-text-2);font-weight:600;font-size:14px;text-decoration:none}
+  body.os-app button{background:var(--os-danger);color:var(--os-win-body)}
+</style></head>
+<body class="os-app"><div class="ask">
 <h1>{$question}</h1>
 <p>{$explain}</p>
 <div class="row">
@@ -252,43 +256,34 @@ HTML;
         }
 
         $lang = CmsText::language();
+        $head = OsAppHead::html();
 
         return <<<HTML
 <!DOCTYPE html>
 <html lang="{$lang}"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{$title}</title>
+{$head}
 <style>
-  *{box-sizing:border-box} html,body{margin:0;height:100%}
-  body{font-family:ui-sans-serif,system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;background:var(--bg);color:var(--text);
-       display:flex;flex-direction:column}
-  .bar{display:flex;align-items:baseline;gap:10px;padding:12px 16px;border-bottom:1px solid rgba(var(--line-rgb),.18)}
-  .bar h1{margin:0;font-size:14px;font-weight:600;color:var(--strong)}
+  body.os-app{height:100vh;padding:0;display:flex;flex-direction:column}
+  .bar{display:flex;align-items:center;gap:12px;padding:20px 28px;border-bottom:1px solid var(--os-hairline)}
+  .bar .count{padding:2px 10px;border-radius:999px;font-size:13px;color:var(--os-text-3);background:rgba(var(--os-line-rgb),.16)}
   .new{margin-left:auto}
-  .new button{font:inherit;font-size:12px;padding:5px 11px;border-radius:6px;cursor:pointer;
-              border:1px solid rgba(var(--line-rgb),.35);background:transparent;color:var(--strong)}
-  .new button:hover{background:rgba(var(--line-rgb),.12)}
-  .row-wrap{display:flex;align-items:stretch}
-  .row-wrap .row{flex:1}
-  .rm{display:flex;align-items:center}
-  .rm button{font:inherit;font-size:15px;line-height:1;padding:0 12px;height:100%;cursor:pointer;
-             border:0;background:transparent;color:rgba(var(--line-rgb),.55)}
-  .rm button:hover{color:#f87171}
-  .bar .count{font-size:12px;color:var(--dim)}
-  .list{flex:1;overflow:auto;padding:6px 0}
-  .row{display:flex;flex-direction:column;gap:3px;padding:11px 16px;text-decoration:none;color:inherit;
-       border-bottom:1px solid rgba(var(--line-rgb),.10)}
-  .row:hover{background:rgba(var(--line-rgb),.08)}
-  .row__title{font-size:14px;color:var(--strong)}
-  .meta{font-size:11px;color:var(--dim)}
-  .empty{padding:24px 16px;font-size:13px;color:var(--dim)}
-  .pager{display:flex;align-items:center;gap:14px;padding:10px 16px;border-top:1px solid rgba(var(--line-rgb),.18);font-size:12px}
-  .page{color:var(--accent);text-decoration:none}
-  .page--off{color:var(--dim)}
-  .page-of{margin-left:auto;color:var(--dim)}
-  :root{color-scheme:dark;--bg:#0f172a;--text:#dbe7ff;--strong:#eaf2ff;--dim:#6f7d99;
-    --line-rgb:148,163,184;--accent:#37b7ff}
+  .list{flex:1;overflow:auto;padding:16px 28px}
+  .row-wrap{display:flex;align-items:stretch;margin-bottom:8px;background:var(--os-card);border:1px solid var(--os-hairline);border-radius:12px;overflow:hidden}
+  .row-wrap:hover{border-color:rgba(var(--accent-rgb),.55)}
+  .row{flex:1;min-width:0;display:flex;flex-direction:column;gap:3px;padding:14px 18px;text-decoration:none}
+  .row__title{font-weight:500;color:var(--os-text);overflow-wrap:anywhere}
+  .meta{font-size:13px;color:var(--os-text-mute)}
+  .rm{display:flex}
+  body.os-app .rm button{height:100%;padding:0 18px;border-radius:0;background:transparent;color:var(--os-text-mute);font-size:18px;font-weight:400}
+  body.os-app .rm button:hover{color:var(--os-danger);background:color-mix(in srgb,var(--os-danger) 12%,transparent);filter:none}
+  .list .empty{padding:40px 0;text-align:center}
+  .pager{display:flex;align-items:center;gap:16px;padding:14px 28px;border-top:1px solid var(--os-hairline);font-size:14px}
+  .page{text-decoration:none}
+  .page--off{color:var(--os-text-dim)}
+  .page-of{margin-left:auto;color:var(--os-text-mute)}
 </style></head>
-<body>
+<body class="os-app">
   <div class="bar"><h1>{$title}</h1><span class="count">{$count}</span>{$create}</div>
   <div class="list">{$items}</div>
   {$pager}
@@ -300,14 +295,19 @@ HTML;
     private function emptyState(string $headline, string $hint): string
     {
         $lang = CmsText::language();
+        $head = OsAppHead::html();
 
         return <<<HTML
 <!DOCTYPE html>
 <html lang="{$lang}"><head><meta charset="UTF-8"><title>—</title>
-<style>body{margin:0;display:grid;place-items:center;height:100vh;background:#0f172a;color:#a8b4cc;
-font-family:ui-sans-serif,system-ui,sans-serif;font-size:13px;text-align:center;padding:24px}
-code{background:#1e293b;padding:1px 5px;border-radius:3px;color:#cbd5e1}</style></head>
-<body><div>{$headline}<br>{$hint}</div></body></html>
+{$head}
+<style>
+  body.os-app{display:grid;place-items:center;min-height:100vh;text-align:center}
+  .say{max-width:560px}
+  .say b{display:block;margin-bottom:6px;font-size:18px;font-weight:600;color:var(--os-text)}
+  code{padding:2px 8px;border-radius:6px;background:rgba(var(--os-line-rgb),.16);color:var(--os-text)}
+</style></head>
+<body class="os-app"><div class="say"><b>{$headline}</b>{$hint}</div></body></html>
 HTML;
     }
 

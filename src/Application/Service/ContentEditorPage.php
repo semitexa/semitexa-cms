@@ -9,6 +9,7 @@ use Semitexa\Cms\Domain\Model\ContentField;
 use Semitexa\Cms\Domain\Model\ContentSeo;
 use Semitexa\Core\Attribute\AsService;
 use Semitexa\Core\Attribute\InjectAsReadonly;
+use Semitexa\Os\Application\Service\OsAppHead;
 use Semitexa\Ssr\Application\Service\Asset\AssetManager;
 use Semitexa\Ssr\Application\Service\Asset\ScriptNonceSource;
 
@@ -136,7 +137,7 @@ final class ContentEditorPage
         }
 
         $lang = CmsText::language();
-        $strings = CmsText::scriptStrings();
+        [$head, $strings] = [OsAppHead::html(), CmsText::scriptStrings()];
         $stateSaved = CmsText::html('editor.state.saved', [], 'Saved');
         $saveLabel = CmsText::html('editor.save', [], 'Save');
 
@@ -145,35 +146,34 @@ final class ContentEditorPage
 <html lang="{$lang}"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{$title}</title>
 {$strings}
-{$richHead}
+{$richHead}{$head}
 <style>
   *{box-sizing:border-box} html,body{margin:0;height:100%}
-  body{font-family:ui-sans-serif,system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;background:var(--bg);color:var(--text);
-       font-size:14px;-webkit-font-smoothing:antialiased}
+  body{font-family:var(--font-ui);background:var(--bg);color:var(--text);
+       font-size:15px;-webkit-font-smoothing:antialiased}
   .doc{display:flex;flex-direction:column;height:100%}
 
   /* --- the bar that never scrolls away: where you are, whether your work is
          safe, and the two things you might want next --- */
-  .top{display:flex;align-items:center;gap:12px;flex:0 0 auto;padding:0 14px;height:46px;
+  .top{display:flex;align-items:center;gap:12px;flex:0 0 auto;padding:0 20px;height:56px;
        border-bottom:1px solid rgba(var(--line-rgb),.16);background:var(--bg)}
   .top__acts{margin-left:auto;display:flex;align-items:center;gap:8px}
-  .state{font-size:12px;color:var(--dim);display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
+  .state{font-size:14px;color:var(--dim);display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
   .state::before{content:"";width:7px;height:7px;border-radius:50%;background:var(--ok);flex:none}
   .state[data-state="dirty"]{color:var(--warn)} .state[data-state="dirty"]::before{background:var(--warn)}
   .state[data-state="saving"]{color:var(--dim)} .state[data-state="saving"]::before{background:var(--dim)}
-  button,.ghost{font-family:inherit;font-size:13px;border-radius:8px;cursor:pointer}
+  button,.ghost{font-family:inherit;font-size:14px;border-radius:10px;cursor:pointer}
   .ghost{padding:7px 12px;border:1px solid rgba(var(--line-rgb),.22);background:transparent;color:var(--text);
          text-decoration:none;white-space:nowrap;transition:background 120ms,border-color 120ms}
   .ghost:hover{background:rgba(var(--line-rgb),.12);border-color:rgba(var(--line-rgb),.36)}
-  .primary{padding:8px 16px;border:none;background:var(--accent);color:#04121f;font-weight:600}
+  .primary{padding:8px 16px;border:none;background:var(--accent);color:var(--os-on-accent);font-weight:600}
   .primary:hover{filter:brightness(1.08)}
   .icon{border:none;background:transparent;color:var(--mute);font-size:18px;line-height:1;padding:2px 6px}
   .icon:hover{color:var(--strong)}
-
   .notice{margin:0;padding:9px 16px;font-size:13px;flex:0 0 auto}
-  .notice--ok{color:var(--ok);background:rgba(94,234,212,.08)}
-  .notice--bad{color:var(--danger);background:rgba(255,107,130,.10)}
-  .notice--warn{color:var(--warn);background:rgba(245,196,81,.12)}
+  .notice--ok{color:var(--ok);background:color-mix(in srgb,var(--ok) 10%,transparent)}
+  .notice--bad{color:var(--danger);background:color-mix(in srgb,var(--danger) 10%,transparent)}
+  .notice--warn{color:var(--warn);background:color-mix(in srgb,var(--warn) 12%,transparent)}
 
   /* --- metadata: what the page says about itself, and who said it --- */
   .seo{margin-top:18px;padding-top:14px;border-top:1px solid rgba(var(--line-rgb),.16)}
@@ -200,52 +200,52 @@ final class ContentEditorPage
   textarea.plain:focus{outline:none}
 
   /* --- properties: present, but not in the way --- */
-  .panel{flex:0 0 320px;border-left:1px solid rgba(var(--line-rgb),.16);background:rgba(var(--ink-rgb),.35);
+  .panel{flex:0 0 320px;border-left:1px solid rgba(var(--line-rgb),.16);background:var(--os-card);
          display:none;flex-direction:column;min-height:0}
   body.props .panel{display:flex}
   .panel__head{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:12px 14px;
     font-size:12px;letter-spacing:.06em;text-transform:uppercase;color:var(--dim);
     border-bottom:1px solid rgba(var(--line-rgb),.14)}
   .panel__body{flex:1;overflow:auto;padding:14px;display:grid;gap:16px;align-content:start}
-  .panel label,.panel .field{display:grid;gap:6px;font-size:12px;color:var(--mute)}
+  .panel label,.panel .field{display:grid;gap:6px;font-size:14px;color:var(--mute)}
   .panel input,.panel textarea{width:100%;padding:9px 11px;border-radius:8px;
-    border:1px solid rgba(var(--line-rgb),.25);background:rgba(var(--ink-rgb),.6);color:var(--strong);
-    font-size:13px;font-family:inherit}
+    border:1px solid rgba(var(--line-rgb),.25);background:var(--os-field);color:var(--strong);
+    font-size:15px;font-family:inherit}
   .panel textarea{min-height:88px;line-height:1.55;resize:vertical}
   .panel input:focus,.panel textarea:focus{outline:none;border-color:var(--accent);
     box-shadow:0 0 0 3px rgba(var(--accent-rgb),.18)}
-  .hint{font-size:11px;color:var(--dim);line-height:1.5}
+  .hint{font-size:13px;color:var(--dim);line-height:1.5}
   .cover__frame{display:grid;place-items:center;min-height:104px;border-radius:8px;overflow:hidden;
-                border:1px dashed rgba(148,163,184,.35);background:rgba(148,163,184,.06)}
+                border:1px dashed rgba(var(--line-rgb),.35);background:rgba(var(--line-rgb),.06)}
   .cover__img{display:block;width:100%;max-height:220px;object-fit:cover}
   .cover__empty{font-size:11px;color:var(--dim)}
   .cover__acts{display:flex;gap:8px;align-items:center}
   .cover__pick,.cover__clear{font:inherit;font-size:11px;padding:5px 10px;border-radius:6px;cursor:pointer;
-                             border:1px solid rgba(148,163,184,.35);background:transparent;color:var(--text)}
+                             border:1px solid rgba(var(--line-rgb),.35);background:transparent;color:var(--text)}
   /* Reachable by keyboard, invisible to the eye — `hidden` would remove it from
      the tab order and the label is not focusable in its place. */
   .cover__file{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;
                clip:rect(0 0 0 0);white-space:nowrap;border:0}
   .cover__pick{position:relative}
-  .cover__pick:focus-within{outline:2px solid rgba(148,163,184,.7);outline-offset:2px}
-  .cover__clear{border-color:rgba(248,113,113,.4);color:#fca5a5}
-  .cover__err{font-size:11px;color:#fca5a5}
+  .cover__pick:focus-within{outline:2px solid rgba(var(--line-rgb),.7);outline-offset:2px}
+  .cover__clear{border-color:color-mix(in srgb,var(--danger) 45%,transparent);color:var(--danger)}
+  .cover__err{font-size:11px;color:var(--danger)}
   .tool{display:grid;gap:8px;font-size:12px;color:var(--mute);padding-top:4px;
         border-top:1px solid rgba(var(--line-rgb),.14)}
   .tool .ghost{justify-self:start}
 
   @media (max-width:820px){
-    /* Offset 0, not the 46px of .top: the containing block is .body, which
-       already begins below the bar, so a 46px inset counts its height twice
+    /* Offset 0, not the height of .top: the containing block is .body, which
+       already begins below the bar, so an inset of it counts its height twice
        and opens a gap the canvas shows through. */
     .panel{position:absolute;inset:0 0 0 auto;width:min(340px,86vw);z-index:5;background:var(--bg);
            box-shadow:-24px 0 48px rgba(2,8,23,.5)}
     .body{position:relative}
   }
 
-  :root{color-scheme:dark;--bg:#0f172a;--text:#dbe7ff;--strong:#eaf2ff;--mute:#a8b4cc;--dim:#6f7d99;
-    --line-rgb:148,163,184;--ink-rgb:2,8,23;--accent:#37b7ff;--accent-rgb:55,183,255;
-    --ok:#5eead4;--warn:#f5c451;--danger:#ff6b82}
+  /* The OS's own colours (OsAppHead), under the names used above. */
+  :root{--bg:var(--os-win-body);--text:var(--os-text-2);--strong:var(--os-text);--mute:var(--os-text-3);--dim:var(--os-text-mute);
+    --line-rgb:var(--os-line-rgb);--ink-rgb:var(--os-ink-rgb);--ok:var(--os-ok);--warn:var(--os-warn);--danger:var(--os-danger)}
 </style>
 <script src="{$shellJs}" defer{$this->nonceAttr()}></script>
 </head>
@@ -637,21 +637,21 @@ HTML;
   trix-toolbar{position:sticky;top:0;z-index:2;background:var(--bg);padding:2px 0 8px;margin-bottom:2px}
   trix-toolbar .trix-button-group{border:none;margin:0 10px 0 0}
   trix-toolbar .trix-button{background:transparent;border:none;width:30px;height:30px;border-radius:7px}
+  trix-toolbar .trix-button-group .trix-button:not(:first-child){border:none}
   trix-toolbar .trix-button:not(:disabled):hover{background:rgba(var(--line-rgb),.16)}
   trix-toolbar .trix-button.trix-active{background:rgba(var(--accent-rgb),.18)}
   trix-toolbar .trix-button:disabled{opacity:.25}
-  /* Trix draws each icon as a dark SVG on ::before, sized for the light
-     toolbar it ships with. On a dark surface that is dark on dark — the
-     buttons look empty. Inverting the glyph is what makes them visible;
-     without it the whole toolbar reads as broken. */
-  trix-toolbar .trix-button--icon::before{filter:invert(1);opacity:.72}
+  /* Trix draws each icon as a dark SVG on ::before: right on a light surface,
+     dark on dark on the other, so there, and only there, the glyph is inverted. */
+  trix-toolbar .trix-button--icon::before{opacity:.72}
+  :root:not([data-skin-mode=light]) trix-toolbar .trix-button--icon::before{filter:invert(1)}
   trix-toolbar .trix-button--icon:hover::before{opacity:1}
   trix-toolbar .trix-button.trix-active::before{opacity:1}
   trix-toolbar .trix-dialog{background:var(--bg);border:1px solid rgba(var(--line-rgb),.28);border-radius:10px;
     box-shadow:0 18px 44px rgba(2,8,23,.55)}
-  trix-toolbar .trix-input--dialog{background:rgba(var(--ink-rgb),.6);border:1px solid rgba(var(--line-rgb),.25);
+  trix-toolbar .trix-input--dialog{background:var(--os-field);border:1px solid rgba(var(--line-rgb),.25);
     color:var(--strong);border-radius:7px;padding:8px 10px;font-family:inherit}
-  trix-toolbar .trix-button--dialog{background:var(--accent);color:#04121f;border-radius:7px;border:none;padding:7px 12px}
+  trix-toolbar .trix-button--dialog{background:var(--accent);color:var(--os-on-accent);border-radius:7px;border:none;padding:7px 12px}
 
   /* The writing surface itself: no frame, because the frame is the window. */
   trix-editor.rich{min-height:58vh;line-height:1.7;font-size:16px;padding:0;border:none;background:transparent;
@@ -677,7 +677,7 @@ CSS;
 
         return $meta
             . '<link rel="stylesheet" href="' . $css . '">' . "\n"
-            . $skin . "\n"
+            . $skin . '<style>' . ContentBlocksControl::STYLE . '</style>' . "\n"
             . '<script src="' . $js . '" defer' . ScriptNonceSource::attribute() . '></script>' . "\n"
             . '<script src="' . $wiring . '" defer' . ScriptNonceSource::attribute() . '></script>' . "\n"
             . '<script src="' . $blocks . '" defer' . ScriptNonceSource::attribute() . '></script>';
