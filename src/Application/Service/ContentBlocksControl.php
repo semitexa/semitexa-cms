@@ -33,6 +33,28 @@ use Semitexa\Cms\Domain\Model\ContentBlock;
  */
 final class ContentBlocksControl
 {
+    /**
+     * The look of this control: each block a card, what can be done with it in a row under it. The
+     * page that prints the control prints this too; the colours are the OS's (OsAppHead).
+     */
+    public const string STYLE = <<<'CSS'
+        .blocks { display: grid; gap: 20px; }
+        .block { padding: 16px 18px 12px; border: 1px solid var(--os-hairline); border-radius: 14px; background: var(--os-card); }
+        .block trix-editor.rich { min-height: 9rem; }
+        .block trix-toolbar { background: var(--os-card); }
+        .block__bar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--os-hairline); }
+        .block__choice, .block__alt { display: flex; align-items: center; gap: 8px; font-size: 14px; color: var(--os-text-3); }
+        .block__alt { margin-top: 12px; }
+        .block__alt input { flex: 1; min-width: 0; }
+        .block__alt input, .block__choice select {
+          min-height: 36px; padding: 0 10px; border: 1px solid rgba(var(--os-line-rgb), .38); border-radius: 10px;
+          background: var(--os-field); color: var(--os-text); font: inherit;
+        }
+        .block__acts { display: flex; gap: 6px; margin-left: auto; }
+        .block__acts .ghost { min-width: 36px; }
+        .blocks__add { display: flex; gap: 8px; margin: 16px 0; }
+        CSS;
+
     /** @param callable(string): string $picker renders the image control for an asset id */
     public function render(string $name, string $value, string $required, int $position, callable $picker): string
     {
