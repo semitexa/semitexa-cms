@@ -179,7 +179,8 @@ final class SeoWriter
         $cut = mb_substr($value, 0, $limit);
         $space = mb_strrpos($cut, ' ');
 
-        return rtrim($space !== false && $space > 0 ? mb_substr($cut, 0, $space) : $cut, " ,;:—-");
+        // mb_: rtrim() takes bytes off, and those of the dash are in letters too.
+        return mb_rtrim($space !== false && $space > 0 ? mb_substr($cut, 0, $space) : $cut, " ,;:—-");
     }
 
     /** The page as the model should read it: labelled values, markup stripped. */

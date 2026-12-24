@@ -183,6 +183,19 @@ final class SeoWriterTest extends TestCase
         self::assertStringEndsWith('museum', $seo->description, 'never cut mid-word');
     }
 
+    /** «р» ends with a byte the dash has too. Taken off with it, half a letter was left, and MySQL refused the page's metadata. */
+    #[Test]
+    public function the_dash_at_a_cut_goes_and_the_letter_before_it_stays_whole(): void
+    {
+        $cut = fn (string $long): string => $this->writer((string) json_encode(['description' => $long]))
+            ->write(new ContentSeo(ref: 'page:about'), $this->draft(), 'h')->description;
+
+        self::assertSame(
+            [implode(' ', array_fill(0, 26, 'вибір')), implode(' — ', array_fill(0, 20, 'музей'))],
+            [$cut(str_repeat('вибір ', 40)), $cut(str_repeat('музей — ', 40))],
+        );
+    }
+
     /**
      * A provider blinking must not blank metadata that was already good. The
      * queue retries; an empty overwrite is unrecoverable.
