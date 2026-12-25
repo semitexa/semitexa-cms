@@ -115,6 +115,7 @@ final class ARefusedSaveKeepsTheTextTest extends TestCase
         self::assertTrue(@$shown->loadHTML('<?xml encoding="UTF-8">' . $html));
         $find = new \DOMXPath($shown);
         $value = static fn (string $path): string => (string) $find->evaluate("string({$path})");
+        self::assertSame(1, $find->query('//input[@name="title"]')->length, 'an empty title too has a field to fill in');
 
         return [
             'state' => $value('//span[@id="state"]/@data-state') . ': ' . $value('//span[@id="state"]'),
@@ -208,8 +209,8 @@ final class ARefusedSaveKeepsTheTextTest extends TestCase
 
     /** The two are stored one after the other: the text is safe, and what is said about it for the search is here only. */
     #[Test]
-    #[TestWith(['CREATE TRIGGER full BEFORE UPDATE ON cms_content_seo BEGIN SELECT RAISE(ABORT, "No room."); END', 'A title a machine wrote: '], 'not written')]
-    #[TestWith(['DROP TABLE cms_content_seo', ': '], 'nor read for the page')]
+    #[TestWith(['CREATE TRIGGER full BEFORE UPDATE ON cms_content_seo BEGIN SELECT RAISE(ABORT, "No room."); END', 'A title a machine wrote: '])]
+    #[TestWith(['DROP TABLE cms_content_seo', ': '])] // nor can it be read for the page
     public function metadata_that_was_not_stored_stays_on_the_page_of_the_text_that_was(string $failure, string $suggested): void
     {
         $this->orm->getAdapter()->execute($failure);

@@ -118,18 +118,20 @@ test.describe('what was typed and not stored', () => {
         }
     });
 
-    for (const [where, put, refused] of [
-        ['for the cover', (page: Page) => pick(page, 'image/png'), 'No room.'],
+    for (const [where, put, inPlace] of [
+        ['for the cover', (page: Page) => pick(page, 'image/png'), true],
         ['into the text', (page: Page) => parts(page).text.evaluate((el) => {
             (el as HTMLElement & { editor: { insertFile(file: File): void } }).editor
                 .insertFile(new File(['x'], 'a.png', { type: 'image/png' }));
-        }), ''],
+        }), false],
     ] as const) {
         test(`stays unsaved when Save was pressed over a picture ${where} that then did not arrive`, async ({ page }) => {
             await stored(page, `demo:article:e2e-picture-${where.replaceAll(' ', '-')}`);
             const { title, text, save, state } = parts(page);
+            const alerts: string[] = [];
             let fail = (): void => {};
             let saves = 0;
+            page.on('dialog', async (dialog) => { alerts.push(dialog.message()); await dialog.dismiss(); });
             page.on('request', (request) => { saves += request.url().endsWith('/os/app/cms/save') ? 1 : 0; });
             await page.route('**/os/app/cms/media', async (route) => {
                 await new Promise<void>((done) => { fail = done; });
@@ -143,7 +145,8 @@ test.describe('what was typed and not stored', () => {
             await save.click();
             expect(await state(), 'nothing is being saved').toBe(HELD);
             fail();
-            await expect(page.locator('.cover__err')).toHaveText(refused);
+            await expect(page.locator('.cover__err')).toHaveText(inPlace ? 'No room.' : '');
+            await expect.poll(() => alerts).toEqual(inPlace ? [] : ['No room.']);
             await expect.poll(state).toBe(HELD);
             await expect(text.locator('figure')).toHaveCount(0);
             expect(saves, 'without the picture it was not sent').toBe(0);

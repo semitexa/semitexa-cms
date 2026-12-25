@@ -69,9 +69,10 @@
     // sent, so the page stays as unsaved as it was.
     if (pending > 0) { event.preventDefault(); return; }
     setState('saving');
-    // The browser is not to ask about the save itself.
+    // The browser is not to ask about the save itself. Where nothing was
+    // changed, what is sent is what is stored.
+    sent = dirty;
     dirty = false;
-    sent = true;
   });
 
   // The browser only honours this when the author has interacted with the
