@@ -42,6 +42,9 @@
   function markDirty() {
     if (dirty) { return; }
     dirty = true;
+    // For the OS: a window's frame is taken off the page, and the browser asks
+    // nothing about that, so the shell reads this before it closes one.
+    document.documentElement.setAttribute('data-unsaved', '');
     setState('dirty');
   }
 
@@ -51,9 +54,15 @@
   // input event — so the editor's own change event is the only signal here.
   document.addEventListener('trix-change', markDirty);
 
-  form.addEventListener('submit', function () {
-    dirty = false;
+  form.addEventListener('submit', function (event) {
     setState('saving');
+    // Saving mid-upload would post the PREVIOUS id — the author would watch the
+    // picture they chose not arrive, with nothing to explain it. Nothing is
+    // sent, so the page stays as unsaved as it was.
+    if (coverPending > 0) { event.preventDefault(); return; }
+    // The browser is not to ask about the save itself. <html data-unsaved>
+    // stays until the answer is here: the text is not stored before.
+    dirty = false;
   });
 
   // The browser only honours this when the author has interacted with the
@@ -221,14 +230,7 @@
     coverShow(cover, '', '');
   });
 
-  // Saving mid-upload would post the PREVIOUS id — the author would watch the
-  // picture they chose not arrive, with nothing to explain it.
-  form.addEventListener('submit', function (event) {
-    if (coverPending > 0) {
-      event.preventDefault();
-      setState('saving');
-    }
-  });
-
-  setState('clean');
+  // A save the server refused comes back with what was typed, and that is
+  // stored nowhere yet.
+  if (form.hasAttribute('data-unsaved')) { markDirty(); } else { setState('clean'); }
 })();

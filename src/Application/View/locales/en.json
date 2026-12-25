@@ -66,7 +66,7 @@
   "save.foreign_images.more": " and {{count}} more",
   "save.required": "Fill in the field “{{field}}”.",
   "save.saved": "Saved.",
-  "save.seo_failed": "The text was saved, but the search metadata was not. Open the record and save it again.",
+  "save.seo_failed": "The text was saved, but the search metadata was not. Save again.",
   "save.too_large": "The text is too large: {{size}} KB, and at most {{max}} KB is allowed. Split it into several records.",
   "seo.canonical.hint": "The main address of the page, if it has several.",
   "seo.canonical.label": "Canonical address",
