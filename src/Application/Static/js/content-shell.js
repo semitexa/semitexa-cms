@@ -25,6 +25,7 @@
 
   var state = document.getElementById('state');
   var dirty = false;
+  var sent = false;
 
   // --- is my work safe? ---------------------------------------------------
   //
@@ -39,12 +40,17 @@
       : t('state.saved', 'Saved');
   }
 
+  // What there is to lose: a change, a picture on its way, and a text that was
+  // sent, until the answer is here. The OS reads it before it closes a window:
+  // the frame is taken off the page, and the browser asks nothing about that.
+  function tell() {
+    document.documentElement.toggleAttribute('data-unsaved', dirty || sent || pending > 0);
+  }
+
   function markDirty() {
     if (dirty) { return; }
     dirty = true;
-    // For the OS: a window's frame is taken off the page, and the browser asks
-    // nothing about that, so the shell reads this before it closes one.
-    document.documentElement.setAttribute('data-unsaved', '');
+    tell();
     setState('dirty');
   }
 
@@ -63,15 +69,15 @@
     // sent, so the page stays as unsaved as it was.
     if (pending > 0) { event.preventDefault(); return; }
     setState('saving');
-    // The browser is not to ask about the save itself. <html data-unsaved>
-    // stays until the answer is here: the text is not stored before.
+    // The browser is not to ask about the save itself.
     dirty = false;
+    sent = true;
   });
 
   // The browser only honours this when the author has interacted with the
   // page, which is exactly when there is something to lose.
   window.addEventListener('beforeunload', function (event) {
-    if (!dirty) { return; }
+    if (!dirty && pending === 0) { return; }
     event.preventDefault();
     event.returnValue = '';
   });
@@ -139,7 +145,8 @@
 
   function uploads(by) {
     pending += by;
-    setState(pending > 0 ? 'saving' : dirty ? 'dirty' : 'clean');
+    setState(pending > 0 ? 'saving' : dirty ? 'dirty' : sent ? 'saving' : 'clean');
+    tell();
   }
   form.addEventListener('cms:upload', function (event) { uploads(event.detail); });
 

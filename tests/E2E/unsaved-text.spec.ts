@@ -158,6 +158,7 @@ test.describe('what was typed and not stored', () => {
         await page.clock.install();
         await stored(page, 'demo:article:e2e-picture-refused');
         const { title, save, state } = parts(page);
+        const browserAsks = () => page.evaluate(() => !window.dispatchEvent(new Event('beforeunload', { cancelable: true })));
         let silent = false;
         await page.route('**/os/app/cms/media', async (route) => {
             if (!silent) await route.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"No room."}' });
@@ -173,13 +174,37 @@ test.describe('what was typed and not stored', () => {
 
         silent = true;
         await pick(page, 'image/png');
-        await expect.poll(state).toBe('Saving…');
+        await expect.poll(state, 'on its way it is as much to lose as a word').toBe('Saving… (told)');
+        expect(await browserAsks()).toBe(true);
         await page.clock.fastForward(120_000);
         await expect(page.locator('.cover__err')).toHaveText('The upload is taking too long. Try again.');
         await expect.poll(state).toBe('Saved');
+        expect(await browserAsks()).toBe(false);
+
+        // Nor is a text stored that is on its way, whatever becomes of a picture meanwhile.
+        silent = false;
+        let arrive = (): void => {};
+        const arrives = new Promise<void>((done) => { arrive = done; });
+        await page.route('**/os/app/cms/save', async (route) => { await arrives; await route.continue(); }, { times: 1 });
         await title.fill('New title');
         expect(await state()).toBe(HELD);
-        await save.click();
+        // In the page itself: whatever Playwright does waits for the page that comes.
+        const meanwhile = await page.evaluate(async () => {
+            const at = <E extends Element>(selector: string): E => document.querySelector<E>(selector)!;
+            const why = at('.cover__err');
+            const refused = new Promise((done) => { new MutationObserver(done).observe(why, { childList: true }); });
+            const picked = new DataTransfer();
+            at<HTMLButtonElement>('.top__acts button[type="submit"]').click();
+            picked.items.add(new File(['x'], 'cover', { type: 'image/png' }));
+            at<HTMLInputElement>('.cover__file').files = picked.files;
+            at('.cover__file').dispatchEvent(new Event('change', { bubbles: true }));
+            await refused;
+            for (let i = 0; i < 9; i++) await null; // the script goes on after it has said why
+
+            return [why.textContent, at('#state').textContent, document.documentElement.hasAttribute('data-unsaved')];
+        });
+        expect(meanwhile).toEqual(['No room.', 'Saving…', true]);
+        arrive();
         await expect.poll(state).toBe('Saved');
         await expect(title).toHaveValue('New title');
     });
