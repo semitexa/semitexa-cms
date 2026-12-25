@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Semitexa\Cms\Tests\Unit;
 
 use PHPUnit\Framework\Attributes\Test;
+use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
 use Semitexa\Cms\Application\Handler\PayloadHandler\ContentSaveHandler;
 use Semitexa\Cms\Application\Payload\Request\ContentSavePayload;
@@ -12,6 +13,7 @@ use Semitexa\Cms\Application\Service\ContentAnswerPage;
 use Semitexa\Cms\Application\Service\ContentEditorPage;
 use Semitexa\Cms\Application\Service\ContentHtmlSanitizer;
 use Semitexa\Cms\Application\Service\ContentSurfaceRegistry;
+use Semitexa\Cms\Application\Service\SeoDrain;
 use Semitexa\Cms\Application\Service\SeoStore;
 use Semitexa\Cms\Attribute\AsContentEditor;
 use Semitexa\Cms\Domain\Contract\ContentEditorInterface;
@@ -25,6 +27,7 @@ use Semitexa\Core\Support\ProjectRoot;
 use Semitexa\Orm\Domain\Model\ConnectionConfig;
 use Semitexa\Orm\OrmManager;
 use Semitexa\Ssr\Application\Service\Asset\ModuleAssetRegistry;
+use Semitexa\Ssr\Application\Service\Asset\ModuleAssetResolver;
 use Semitexa\Weave\Domain\Contract\GraphStoreInterface;
 
 /**
@@ -39,6 +42,8 @@ final class ARefusedSaveKeepsTheTextTest extends TestCase
 {
     /** @var array<string, array<string, list<class-string>>> */
     private array $discovered = [];
+
+    private mixed $assets = null;
 
     private OrmManager $orm;
 
@@ -63,6 +68,10 @@ final class ARefusedSaveKeepsTheTextTest extends TestCase
         (new \ReflectionProperty(SeoStore::class, 'orm'))->setValue($this->seo, $this->orm);
         $generated = $this->seo->get('stored:article')->withGenerated(['title' => 'A title a machine wrote'], 'hash-1');
         $this->seo->settle($generated, 'stored', 'hash-1');
+        // It writes through to the resolver there is, so the one of the others is set aside first.
+        $assets = new \ReflectionProperty(ModuleAssetRegistry::class, 'resolver');
+        $this->assets = $assets->getValue();
+        $assets->setValue(null, new ModuleAssetResolver());
         ModuleAssetRegistry::setModuleRegistry(new ModuleRegistry());
         (new ClassDiscovery())->findClassesWithAttribute(AsContentEditor::class);
         $caches = new \ReflectionProperty(ClassDiscovery::class, 'sharedAttributeCaches');
@@ -75,6 +84,7 @@ final class ARefusedSaveKeepsTheTextTest extends TestCase
     protected function tearDown(): void
     {
         (new \ReflectionProperty(ClassDiscovery::class, 'sharedAttributeCaches'))->setValue(null, $this->discovered);
+        (new \ReflectionProperty(ModuleAssetRegistry::class, 'resolver'))->setValue(null, $this->assets);
     }
 
     /** @return array{state: string, unsaved: bool, title: string, body: string, day: string, search: string, notice: string} what the page says */
@@ -90,6 +100,7 @@ final class ARefusedSaveKeepsTheTextTest extends TestCase
             'answers' => new ContentAnswerPage(),
             'sanitizer' => new ContentHtmlSanitizer(),
             'seo' => $this->seo,
+            'seoDrain' => new SeoDrain(),
         ] as $name => $service) {
             (new \ReflectionProperty($handler, $name))->setValue($handler, $service);
         }
@@ -197,11 +208,11 @@ final class ARefusedSaveKeepsTheTextTest extends TestCase
 
     /** The two are stored one after the other: the text is safe, and what is said about it for the search is here only. */
     #[Test]
-    public function metadata_that_was_not_stored_stays_on_the_page_of_the_text_that_was(): void
+    #[TestWith(['CREATE TRIGGER full BEFORE UPDATE ON cms_content_seo BEGIN SELECT RAISE(ABORT, "No room."); END', 'A title a machine wrote: '], 'not written')]
+    #[TestWith(['DROP TABLE cms_content_seo', ': '], 'nor read for the page')]
+    public function metadata_that_was_not_stored_stays_on_the_page_of_the_text_that_was(string $failure, string $suggested): void
     {
-        $this->orm->getAdapter()->execute(
-            "CREATE TRIGGER full BEFORE UPDATE ON cms_content_seo BEGIN SELECT RAISE(ABORT, 'No room.'); END",
-        );
+        $this->orm->getAdapter()->execute($failure);
 
         self::assertSame([
             'state' => 'dirty: Unsaved changes',
@@ -209,9 +220,28 @@ final class ARefusedSaveKeepsTheTextTest extends TestCase
             'title' => 'New title',
             'body' => '<div>New text</div>',
             'day' => '2026-12-25',
-            'search' => 'A title a machine wrote: For the search',
+            'search' => $suggested . 'For the search',
             'notice' => 'The text was saved, but the search metadata was not. Save again.',
         ], $this->saving('  New   title ', '<div>New text</div>', description: 'For the search'));
+    }
+
+    /** The queues follow a save and are no part of it: with the metadata stored, nothing here is unsaved. */
+    #[Test]
+    public function a_queue_that_failed_is_not_said_to_be_the_metadata(): void
+    {
+        $this->orm->getAdapter()->execute(
+            'CREATE TRIGGER full BEFORE UPDATE ON cms_content_seo WHEN NEW.due_at IS NOT NULL'
+            . ' BEGIN SELECT RAISE(ABORT, "No room."); END',
+        );
+
+        $page = $this->saving('New title', '<div>New text</div>', description: 'For the search');
+
+        self::assertSame([
+            false,
+            'A title a machine wrote: For the search',
+            'The text was saved, but its automatic translation or search metadata was not queued. Save again.',
+        ], [$page['unsaved'], $page['search'], $page['notice']]);
+        self::assertSame('For the search', $this->seo->get('stored:article')->description);
     }
 }
 

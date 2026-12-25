@@ -48,6 +48,10 @@ async function write(at: Page | Frame, text: string): Promise<void> {
     }, text);
 }
 
+/** A file for the article's cover. What it holds is not read: the answer to the upload is the test's. */
+const pick = (page: Page, mimeType: string): Promise<void> =>
+    page.locator('.cover__file').first().setInputFiles({ name: 'cover', mimeType, buffer: Buffer.from('x') });
+
 /** The article `ref` as this test starts from it: stored, and nothing on its page is unsaved. */
 async function stored(at: Page | Frame, ref: string): Promise<void> {
     await open(at, ref);
@@ -114,28 +118,69 @@ test.describe('what was typed and not stored', () => {
         }
     });
 
-    test('stays unsaved when Save was pressed over a picture that then did not arrive', async ({ page }) => {
-        await stored(page, 'demo:article:e2e-picture');
+    for (const [where, put, refused] of [
+        ['for the cover', (page: Page) => pick(page, 'image/png'), 'No room.'],
+        ['into the text', (page: Page) => parts(page).text.evaluate((el) => {
+            (el as HTMLElement & { editor: { insertFile(file: File): void } }).editor
+                .insertFile(new File(['x'], 'a.png', { type: 'image/png' }));
+        }), ''],
+    ] as const) {
+        test(`stays unsaved when Save was pressed over a picture ${where} that then did not arrive`, async ({ page }) => {
+            await stored(page, `demo:article:e2e-picture-${where.replaceAll(' ', '-')}`);
+            const { title, text, save, state } = parts(page);
+            let fail = (): void => {};
+            let saves = 0;
+            page.on('request', (request) => { saves += request.url().endsWith('/os/app/cms/save') ? 1 : 0; });
+            await page.route('**/os/app/cms/media', async (route) => {
+                await new Promise<void>((done) => { fail = done; });
+                await route.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"No room."}' });
+            });
+            const upload = page.waitForRequest('**/os/app/cms/media');
+            await put(page);
+            await upload;
+            await title.fill('New title');
+            await expect.poll(state).toBe(HELD);
+            await save.click();
+            expect(await state(), 'nothing is being saved').toBe(HELD);
+            fail();
+            await expect(page.locator('.cover__err')).toHaveText(refused);
+            await expect.poll(state).toBe(HELD);
+            await expect(text.locator('figure')).toHaveCount(0);
+            expect(saves, 'without the picture it was not sent').toBe(0);
+
+            await save.click();
+            await expect.poll(state, 'Save is held no longer').toBe('Saved');
+            await expect(title).toHaveValue('New title');
+        });
+    }
+
+    test('is no picture that was refused, nor is Save held by one nobody answers about', async ({ page }) => {
+        await page.clock.install();
+        await stored(page, 'demo:article:e2e-picture-refused');
         const { title, save, state } = parts(page);
-        let fail = (): void => {};
+        let silent = false;
         await page.route('**/os/app/cms/media', async (route) => {
-            await new Promise<void>((done) => { fail = done; });
-            await route.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"No room."}' });
+            if (!silent) await route.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"No room."}' });
         });
+        for (const [type, said] of [
+            ['image/gif', 'Only images can be added: JPEG, PNG or WebP.'],
+            ['image/png', 'No room.'],
+        ] as const) {
+            await pick(page, type);
+            await expect(page.locator('.cover__err')).toHaveText(said);
+            await expect.poll(state).toBe('Saved');
+        }
+
+        silent = true;
+        await pick(page, 'image/png');
+        await expect.poll(state).toBe('Saving…');
+        await page.clock.fastForward(120_000);
+        await expect(page.locator('.cover__err')).toHaveText('The upload is taking too long. Try again.');
+        await expect.poll(state).toBe('Saved');
         await title.fill('New title');
-        await page.locator('[data-act="props"]').first().click();
-        const upload = page.waitForRequest('**/os/app/cms/media');
-        await page.locator('.cover__file').first().setInputFiles({
-            name: 'cover.png',
-            mimeType: 'image/png',
-            buffer: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64'),
-        });
-        await upload;
+        expect(await state()).toBe(HELD);
         await save.click();
-        await expect.poll(state).toBe('Saving… (told)');
-        fail();
-        await expect(page.locator('.cover__err')).toHaveText('No room.');
-        await expect.poll(state).toBe(HELD);
+        await expect.poll(state).toBe('Saved');
         await expect(title).toHaveValue('New title');
     });
 

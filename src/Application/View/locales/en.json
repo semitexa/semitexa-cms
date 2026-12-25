@@ -64,6 +64,7 @@
   "save.failed": "Could not save. Try again.",
   "save.foreign_images": "Saved, but images from other sites are not kept — {{count}} of them: {{list}}{{more}}. Upload them into the text through the editor so they stay.",
   "save.foreign_images.more": " and {{count}} more",
+  "save.queue_failed": "The text was saved, but its automatic translation or search metadata was not queued. Save again.",
   "save.required": "Fill in the field “{{field}}”.",
   "save.saved": "Saved.",
   "save.seo_failed": "The text was saved, but the search metadata was not. Save again.",

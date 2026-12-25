@@ -147,7 +147,12 @@ final class ContentSaveHandler implements TypedHandlerInterface
                 $contentSaved,
                 $warning,
                 CmsText::t('save.failed', [], 'Could not save. Try again.'),
-                CmsText::t(
+                // Let go above, it is stored: then a queue failed, and nothing on the page is unsaved.
+                $seo === [] ? CmsText::t(
+                    'save.queue_failed',
+                    [],
+                    'The text was saved, but its automatic translation or search metadata was not queued. Save again.',
+                ) : CmsText::t(
                     'save.seo_failed',
                     [],
                     'The text was saved, but the search metadata was not. Save again.',

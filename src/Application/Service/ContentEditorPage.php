@@ -405,18 +405,17 @@ HTML;
      */
     private function seoSection(string $ref, array $sent): string
     {
-        if (!isset($this->seoStore) || trim($ref) === '') {
-            return '';
-        }
-
         try {
-            $seo = $this->seoStore->get($ref);
-            $seo = $seo->withAuthored($seo->editorSubmission($sent));
+            $seo = isset($this->seoStore) && trim($ref) !== '' ? $this->seoStore->get($ref) : null;
         } catch (\Throwable) {
-            // A console that will not open because the metadata table is not
-            // there yet is worse than a console without the section.
+            // No metadata table yet: a console without the section is better than
+            // none. What was sent has no other copy, so that is still shown.
+            $seo = $sent === [] ? null : new ContentSeo($ref);
+        }
+        if ($seo === null) {
             return '';
         }
+        $seo = $seo->withAuthored($seo->editorSubmission($sent));
 
         $fields = '';
         foreach (ContentSeo::EDITOR_FIELDS as $name) {
