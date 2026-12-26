@@ -1,11 +1,13 @@
-import { expect, type Frame, type Page, test } from '@playwright/test';
+import { expect, type Frame, type Page, type Route, test } from '@playwright/test';
 
 /**
- * tk-cms-refused-save-loses-the-text: what an author typed is theirs until it is stored.
+ * tk-cms-refused-save-loses-the-text, tk-cms-save-answered-by-another-page: what an author typed is
+ * theirs until it is stored.
  *
- * A save the server refuses gives it back, the page says it holds something unsaved, and so an OS
- * window with that page asks before it closes. The records are the demo's (src/modules/CmsDemo): an
- * article has a required rich text, whose hidden input no browser asks for, and a page has blocks.
+ * The page stays where it is while it is saved, whatever answers. It says that it holds something
+ * unsaved until the record has it, and so an OS window with that page asks before it closes. The records
+ * are the demo's (src/modules/CmsDemo): an article has a required rich text, whose hidden input no
+ * browser asks for, and a page has blocks.
  */
 const EMAIL = process.env.CMS_E2E_EMAIL ?? 'owner@semitexa.test';
 const PASSWORD = process.env.CMS_E2E_PASSWORD ?? 'walkthrough-2026';
@@ -32,6 +34,7 @@ const parts = (at: Page | Frame) => ({
     },
 });
 const HELD = 'Unsaved changes (told)';
+const GOING = 'Saving… (told)';
 
 /** The editor of `ref`, its text on screen: Trix has started and read what it is bound to. */
 async function open(at: Page | Frame, ref: string): Promise<void> {
@@ -48,15 +51,46 @@ async function write(at: Page | Frame, text: string): Promise<void> {
     }, text);
 }
 
-/** A file for the article's cover. What it holds is not read: the answer to the upload is the test's. */
+/** A file for the first cover there is. What it holds is not read: the answer to the upload is the test's. */
 const pick = (page: Page, mimeType: string): Promise<void> =>
     page.locator('.cover__file').first().setInputFiles({ name: 'cover', mimeType, buffer: Buffer.from('x') });
 
-/** The article `ref` as this test starts from it: stored, and nothing on its page is unsaved. */
+/** A picture for the text, as one dropped there. */
+const drop = (page: Page): Promise<void> => parts(page).text.evaluate((el) => {
+    (el as HTMLElement & { editor: { insertFile(file: File): void } }).editor
+        .insertFile(new File(['x'], 'a.png', { type: 'image/png' }));
+});
+
+/** What the page sends to be stored, as the server reads it. */
+function sentBy(page: Page): Record<string, string>[] {
+    const saves: Record<string, string>[] = [];
+    page.on('request', (request) => {
+        if (request.url().endsWith('/os/app/cms/save')) saves.push(Object.fromEntries(new URLSearchParams(request.postData() ?? '')));
+    });
+
+    return saves;
+}
+
+/** The answers to `address` wait until the function given back is called, once for each. */
+async function held(page: Page, address: string, answer: (route: Route) => Promise<void>): Promise<() => Promise<void>> {
+    const waiting: (() => void)[] = [];
+    await page.route(address, async (route) => {
+        await new Promise<void>((done) => { waiting.push(done); });
+        await answer(route);
+    });
+
+    return async () => {
+        await expect.poll(() => waiting.length).toBeGreaterThan(0);
+        waiting.shift()!();
+    };
+}
+
+/** The article `ref` as this test starts from it: stored, without a picture, and nothing on its page is unsaved. */
 async function stored(at: Page | Frame, ref: string): Promise<void> {
     await open(at, ref);
     await parts(at).title.fill('Old title');
     await write(at, '<div>Old text</div>');
+    await at.locator('.cover__clear').evaluate((el: HTMLButtonElement) => el.click());
     await parts(at).save.click();
     await expect(parts(at).notice).toHaveText('Saved.');
     await expect.poll(parts(at).state).toBe('Saved');
@@ -84,6 +118,29 @@ test.describe('what was typed and not stored', () => {
         await expect(title).toHaveValue('New title');
         await expect(text).toHaveText('New text');
         expect(await state(), 'nobody has touched it').toBe('Saved');
+
+        // Refused is not saved, also where nothing was changed.
+        await page.route('**/os/app/cms/save', async (route) => {
+            const response = await route.fetch();
+            await route.fulfill({ response, body: (await response.text()).replace(' data-editor', '$& data-unsaved') });
+        });
+        await save.click();
+        await expect.poll(state).toBe(HELD);
+    });
+
+    test('comes back from a save that was pressed before the script of the page had come', async ({ page }) => {
+        const { title, save, notice, state } = parts(page);
+        const late = '**/js/content-shell.js*';
+        await page.route(late, (route) => route.abort());
+        await open(page, 'demo:article:e2e-no-script');
+        await title.fill('New title');
+        await write(page, '');
+        await page.unroute(late);
+        await Promise.all([page.waitForNavigation(), save.click()]);
+
+        await expect(notice).toHaveText('Fill in the field “Текст”.');
+        await expect(title).toHaveValue('New title');
+        await expect.poll(state).toBe(HELD);
     });
 
     test('is a block added, moved or taken away as much as a word', async ({ page }) => {
@@ -118,42 +175,319 @@ test.describe('what was typed and not stored', () => {
         }
     });
 
+    test('is still in the editor when something else answers than the editor, which says why', async ({ page }) => {
+        await page.clock.install();
+        await stored(page, 'demo:article:e2e-no-answer');
+        const { title, text, save, notice, state } = parts(page);
+        const saves = sentBy(page);
+        const said = async (why: string): Promise<void> => {
+            await expect(notice).toHaveText(why);
+            await expect(notice).toHaveAttribute('role', 'alert');
+            await expect(notice).toHaveClass('notice notice--bad');
+            expect(await state()).toBe(HELD);
+            await expect(title).toHaveValue('New title');
+            await expect(text).toHaveText('An hour of writing');
+        };
+        const noAnswer = 'The site gave no proper answer, so this text may not be saved. It is still on this page: check your connection and press Save again.';
+        await title.fill('New title');
+        await write(page, '<div>An hour of writing</div>');
+        for (const [answer, why] of [
+            [(route: Route) => route.fulfill({ status: 502, contentType: 'text/html', body: '<h1>Bad gateway</h1>' }), noAnswer],
+            [(route: Route) => route.fulfill({ status: 413 }), 'Not saved (413). The text is still on this page: try again, or copy it.'],
+            [(route: Route) => route.fulfill({ contentType: 'text/html', body: '<form>Who are you?</form>' }), noAnswer],
+            [(route: Route) => route.fulfill({ status: 409 }), 'Not saved (409). The text is still on this page: try again, or copy it.'],
+            [(route: Route) => route.abort(), noAnswer],
+        ] as const) {
+            await page.route('**/os/app/cms/save', answer, { times: 1 });
+            // Pressed twice, it does not go again by itself: the author reads why first.
+            await save.evaluate((el: HTMLButtonElement) => { el.click(); el.click(); });
+            await said(why);
+        }
+        expect(saves).toHaveLength(5);
+
+        // Nobody waits longer than a minute.
+        await page.route('**/os/app/cms/save', () => {}, { times: 1 });
+        await save.click();
+        await expect.poll(state).toBe(GOING);
+        await page.clock.fastForward(59_000);
+        expect(await state()).toBe(GOING);
+        await page.clock.fastForward(1_000);
+        await said(noAnswer);
+
+        // The record went, and is there again.
+        const ref = page.locator('input[name="ref"]');
+        await ref.evaluate((el: HTMLInputElement) => { el.value = 'demo:nothing:here'; });
+        await save.click();
+        await said('Not saved: there is no such record any more. The text is still on this page: copy it.');
+        await ref.evaluate((el: HTMLInputElement) => { el.value = 'demo:article:e2e-no-answer'; });
+
+        // The session ended, and there is a new one from another tab: this page saves with that.
+        await page.context().clearCookies();
+        await save.click();
+        await said('Not saved: you are signed out. Sign in again in another tab, then press Save here: the text is still on this page.');
+        await signIn(await page.context().newPage());
+        const token = (await page.context().cookies()).find((cookie) => cookie.name === 'XSRF-TOKEN')!.value;
+        await page.route('**/os/app/cms/media', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: '{"assetId":"","error":"No room."}' }));
+        page.on('dialog', (dialog) => dialog.dismiss());
+        for (const put of [() => pick(page, 'image/png'), () => drop(page)]) {
+            const upload = page.waitForRequest('**/os/app/cms/media');
+            await put();
+            expect((await upload).postData()).toContain(decodeURIComponent(token));
+        }
+        await expect(text.locator('figure')).toHaveCount(0);
+        await save.click();
+        await expect(notice).toHaveText('Saved.');
+        expect(await state()).toBe('Saved');
+        await open(page, 'demo:article:e2e-no-answer');
+        await expect(title).toHaveValue('New title');
+        await expect(text).toHaveText('An hour of writing');
+    });
+
+    test('is what was typed while a save was on its way, and Save pressed then sends that after it', async ({ page }) => {
+        await stored(page, 'demo:article:e2e-typed-meanwhile');
+        const { title, save, notice, state } = parts(page);
+        const saves = sentBy(page);
+        const answer = await held(page, '**/os/app/cms/save', (route) => route.continue());
+        const titles = () => saves.map((save) => save.title);
+        await title.fill('First');
+        await save.click();
+        await expect.poll(state).toBe(GOING);
+        await title.fill('Second');
+        await expect.poll(state).toBe(HELD);
+        // What the page said of the save before goes, so that the next answer is seen.
+        await notice.evaluate((el) => el.remove());
+        await answer();
+        await expect(notice).toHaveText('Saved.');
+        await expect(title).toHaveValue('Second');
+        expect(await state()).toBe(HELD);
+
+        await save.click();
+        await title.fill('Third');
+        for (let times = 0; times < 2; times++) await page.keyboard.press('Control+s');
+        await expect.poll(state).toBe(GOING);
+        expect(titles()).toEqual(['First', 'Second']);
+        await answer();
+        await expect.poll(titles).toEqual(['First', 'Second', 'Third']);
+        // Twice with nothing typed between is once, and does not send what is typed later.
+        await save.click();
+        await answer();
+        await expect.poll(state).toBe('Saved');
+        await expect(title).toHaveValue('Third');
+        await title.fill('Fourth');
+        expect(await state()).toBe(HELD);
+        expect(titles()).toHaveLength(3);
+        await save.click();
+        await answer();
+        await expect.poll(state).toBe('Saved');
+        await open(page, 'demo:article:e2e-typed-meanwhile');
+        await expect(title).toHaveValue('Fourth');
+    });
+
+    test('stays as it was typed where the record says the same, however that is written', async ({ page }) => {
+        await stored(page, 'demo:article:e2e-same');
+        const { text, state } = parts(page);
+        const link = page.locator('.top__acts a');
+        const description = page.locator('textarea[name="seo[description]"]');
+        const saves = sentBy(page);
+        await page.locator('.top__acts [data-act="props"]').click();
+        await description.fill('One\nTwo');
+        await write(page, '<div>One<br>a = b &amp;&nbsp;c <a href="https://example.test/?a=1&amp;b=2">there</a></div>');
+        await text.click();
+        await page.keyboard.press('Control+End');
+        await page.keyboard.type('!'); // one key: the editor takes back what was typed within the same five seconds of the clock
+        await page.route('**/os/app/cms/save', async (route) => {
+            const response = await route.fetch();
+            await route.fulfill({ response, body: (await response.text()).replace('<span class="top__acts">', '$&<a class="ghost" href="/new-address">View</a>') });
+        }, { times: 1 });
+        await page.keyboard.press('Control+s');
+        await expect.poll(state).toBe('Saved');
+        expect(saves.map((save) => save['seo[description]']), 'its lines end as in a form that is posted').toEqual(['One\r\nTwo']);
+        await expect(link).toHaveAttribute('href', '/new-address');
+
+        // The same field is still there, and so is the way back in it.
+        await page.keyboard.press('Control+z');
+        await expect(text).not.toContainText('!');
+        await expect(text).toContainText('a = b');
+        expect(await state()).toBe(HELD);
+        await page.keyboard.press('Control+s');
+        await expect.poll(state).toBe('Saved');
+        await expect(link).toHaveCount(0);
+    });
+
+    test('gives way to what the record has made of it, with the caret where it was', async ({ page }) => {
+        const ref = 'demo:article:e2e-in-place';
+        await stored(page, ref);
+        await expect(page).toHaveTitle('Old title');
+        const { title, text, state } = parts(page);
+        const canvas = page.locator('.canvas');
+        const day = page.locator('input[name="starts_on"]');
+        /** The demo's record takes the blank off a title. */
+        const saving = async (words: string, place: () => Promise<void>): Promise<void> => {
+            await title.fill(`${words} `);
+            await place();
+            await page.keyboard.press('Control+s');
+            await expect(title).toHaveValue(words);
+            expect(await state()).toBe('Saved');
+        };
+        await page.locator('.top__acts [data-act="props"]').click();
+        await saving('In the title', () => title.evaluate((el: HTMLInputElement) => { el.setSelectionRange(3, 6, 'backward'); }));
+        await expect(title).toBeFocused();
+        expect(await title.evaluate((el: HTMLInputElement) => [el.selectionStart, el.selectionEnd, el.selectionDirection])).toEqual([3, 6, 'backward']);
+        await expect(page).toHaveTitle('In the title');
+
+        await write(page, `<div>One, three${'<br>and'.repeat(90)}</div>`);
+        await saving('In the text', () => text.evaluate((el) => {
+            el.focus();
+            (el as HTMLElement & { editor: { setSelectedRange(range: [number, number]): void } }).editor.setSelectedRange([4, 4]);
+        }));
+        await page.keyboard.type(' two,');
+        await expect(text).toContainText('One, two, three');
+        expect(await state()).toBe(HELD);
+
+        await saving('Far down, in no field', () => canvas.evaluate((el) => { el.scrollTop = 500; (document.activeElement as HTMLElement).blur(); }));
+        expect(await canvas.evaluate((el) => el.scrollTop)).toBe(500);
+        // A file dialog that was closed again keeps nothing where it is.
+        const opens = page.waitForEvent('filechooser');
+        await page.locator('.cover__pick').click();
+        await opens;
+        await page.locator('.cover__file').dispatchEvent('cancel');
+        await saving('In a date', () => day.focus());
+        await expect(day).toBeFocused();
+
+        // Whose the description is said to be, where the fields stay and where they are put in anew.
+        const description = page.locator('.seo__field', { has: page.locator('[name="seo[description]"]') });
+        for (const [words, mine, name] of [['', 0, 'One'], ['Mine', 1, 'One'], ['Mine', 1, 'Two '], ['', 0, 'Two']] as const) {
+            await title.fill(name);
+            await description.locator('textarea').fill(words);
+            await page.keyboard.press('Control+s');
+            await expect(title).toHaveValue(name.trim());
+            await expect(description.locator('.tag--mine')).toHaveCount(mine);
+            await expect(description.locator('textarea')).toHaveValue(words);
+            await expect.poll(state).toBe('Saved');
+        }
+
+        // In another field it would write into that one.
+        await page.route('**/os/app/cms/save', async (route) => {
+            const response = await route.fetch();
+            await route.fulfill({ response, body: (await response.text()).replace('<main class="canvas">', '$&<input>') });
+        }, { times: 1 });
+        await saving('With one more field', () => title.focus());
+        await expect(page.locator('.body :focus')).toHaveCount(0);
+
+        await open(page, ref);
+        await expect(text).toContainText('One, two, three');
+    });
+
+    test('is a picture picked while a save was on its way, whatever the record has made of the rest', async ({ page }) => {
+        await stored(page, 'demo:article:e2e-picked-meanwhile');
+        const { title, save, notice, state } = parts(page);
+        const cover = page.locator('input[name="cover"]');
+        const saves = sentBy(page);
+        const answer = await held(page, '**/os/app/cms/save', (route) => route.continue());
+        const arrive = await held(page, '**/os/app/cms/media', (route) =>
+            route.fulfill({ status: 200, contentType: 'application/json', body: '{"assetId":"e2e-picture","url":"/e2e-picture.png"}' }));
+        await title.fill('New title ');
+        await save.click();
+        await pick(page, 'image/png');
+        await save.click();
+        await notice.evaluate((el) => el.remove());
+        await answer();
+        await expect(notice).toHaveText('Saved.');
+        expect(await state()).toBe(GOING);
+        // Save has waited for both.
+        await arrive();
+        await answer();
+        await expect.poll(state).toBe('Saved');
+        expect(saves.map((save) => save.cover)).toEqual(['', 'e2e-picture']);
+        await expect(title).toHaveValue('New title');
+        await expect(cover).toHaveValue('e2e-picture');
+    });
+
+    for (const [where, ref, button] of [
+        ['for the cover', 'demo:article:e2e-chosen-late', '.cover__pick'],
+        ['into the text', 'demo:article:e2e-chosen-late-in-text', '[data-trix-action="attachFiles"]'],
+    ]) {
+        test(`is a picture ${where} whose file was still being chosen when a save was answered`, async ({ page }) => {
+            await stored(page, ref);
+            const { title, save, notice, state } = parts(page);
+            const saves = sentBy(page);
+            const answer = await held(page, '**/os/app/cms/save', (route) => route.continue());
+            await page.route('**/os/app/cms/media', (route) =>
+                route.fulfill({ status: 200, contentType: 'application/json', body: '{"assetId":"e2e-picture","url":"/e2e-picture.png"}' }));
+            await page.locator('.top__acts [data-act="props"]').click();
+            await title.fill('New title ');
+            await save.click();
+            const opens = page.waitForEvent('filechooser');
+            await page.locator(button).click();
+            const chooser = await opens;
+            await notice.evaluate((el) => el.remove());
+            await answer();
+            await expect(notice).toHaveText('Saved.');
+            await chooser.setFiles({ name: 'a.png', mimeType: 'image/png', buffer: Buffer.from('x') });
+            await expect.poll(state).toBe(HELD);
+            await save.click();
+            await answer();
+            await expect.poll(state).toBe('Saved');
+            expect(saves.map((sent) => `${sent.cover} ${sent.body}`.includes('e2e-picture'))).toEqual([false, true]);
+            await expect(title).toHaveValue('New title');
+        });
+    }
+
     for (const [where, put, inPlace] of [
         ['for the cover', (page: Page) => pick(page, 'image/png'), true],
-        ['into the text', (page: Page) => parts(page).text.evaluate((el) => {
-            (el as HTMLElement & { editor: { insertFile(file: File): void } }).editor
-                .insertFile(new File(['x'], 'a.png', { type: 'image/png' }));
-        }), false],
+        ['into the text', drop, false],
     ] as const) {
         test(`stays unsaved when Save was pressed over a picture ${where} that then did not arrive`, async ({ page }) => {
             await stored(page, `demo:article:e2e-picture-${where.replaceAll(' ', '-')}`);
             const { title, text, save, state } = parts(page);
             const alerts: string[] = [];
-            let fail = (): void => {};
-            let saves = 0;
+            const saves = sentBy(page);
             page.on('dialog', async (dialog) => { alerts.push(dialog.message()); await dialog.dismiss(); });
-            page.on('request', (request) => { saves += request.url().endsWith('/os/app/cms/save') ? 1 : 0; });
-            await page.route('**/os/app/cms/media', async (route) => {
-                await new Promise<void>((done) => { fail = done; });
-                await route.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"No room."}' });
-            });
+            const fail = await held(page, '**/os/app/cms/media', (route) =>
+                route.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"No room."}' }));
             const upload = page.waitForRequest('**/os/app/cms/media');
             await put(page);
             await upload;
             await title.fill('New title');
             await expect.poll(state).toBe(HELD);
             await save.click();
-            expect(await state(), 'nothing is being saved').toBe(HELD);
-            fail();
+            expect(await state(), 'it waits for the picture').toBe(GOING);
+            await fail();
             await expect(page.locator('.cover__err')).toHaveText(inPlace ? 'No room.' : '');
             await expect.poll(() => alerts).toEqual(inPlace ? [] : ['No room.']);
             await expect.poll(state).toBe(HELD);
             await expect(text.locator('figure')).toHaveCount(0);
-            expect(saves, 'without the picture it was not sent').toBe(0);
+            expect(saves, 'without the picture it was not sent').toEqual([]);
 
             await save.click();
             await expect.poll(state, 'Save is held no longer').toBe('Saved');
             await expect(title).toHaveValue('New title');
+        });
+    }
+
+    for (const [where, ref, put] of [
+        ['for the cover', 'demo:article:e2e-arrives', (page: Page) => pick(page, 'image/png')],
+        ['into the text', 'demo:article:e2e-arrives-in-text', drop],
+        ['in a block', 'demo:page:e2e-arrives', async (page: Page) => {
+            await page.locator('[data-block-add="image"]').click();
+            await pick(page, 'image/png');
+        }],
+    ] as const) {
+        test(`is saved with a picture ${where} that Save had to wait for`, async ({ page }) => {
+            await open(page, ref);
+            const { title, save, state } = parts(page);
+            const saves = sentBy(page);
+            const arrive = await held(page, '**/os/app/cms/media', (route) =>
+                route.fulfill({ status: 200, contentType: 'application/json', body: '{"assetId":"e2e-picture","url":"/e2e-picture.png"}' }));
+            await title.fill('With a picture');
+            if (ref.startsWith('demo:article:')) await write(page, '<div>Text</div>');
+            await put(page);
+            await save.click();
+            await expect.poll(state).toBe(GOING);
+            await arrive();
+            await expect.poll(state).toBe('Saved');
+            expect(saves).toHaveLength(1);
+            expect(where === 'for the cover' ? saves[0].cover : saves[0].body).toContain('e2e-picture');
         });
     }
 
@@ -177,7 +511,7 @@ test.describe('what was typed and not stored', () => {
 
         silent = true;
         await pick(page, 'image/png');
-        await expect.poll(state, 'on its way it is as much to lose as a word').toBe('Saving… (told)');
+        await expect.poll(state, 'on its way it is as much to lose as a word').toBe(GOING);
         expect(await browserAsks()).toBe(true);
         await page.clock.fastForward(120_000);
         await expect(page.locator('.cover__err')).toHaveText('The upload is taking too long. Try again.');
@@ -186,36 +520,28 @@ test.describe('what was typed and not stored', () => {
 
         // Nor is a text stored that is on its way, whatever becomes of a picture meanwhile.
         silent = false;
-        let arrive = (): void => {};
-        const arrives = new Promise<void>((done) => { arrive = done; });
-        await page.route('**/os/app/cms/save', async (route) => { await arrives; await route.continue(); }, { times: 1 });
+        const arrive = await held(page, '**/os/app/cms/save', (route) => route.continue());
         await title.fill('New title');
         expect(await state()).toBe(HELD);
-        // In the page itself: whatever Playwright does waits for the page that comes.
-        const meanwhile = await page.evaluate(async () => {
-            const at = <E extends Element>(selector: string): E => document.querySelector<E>(selector)!;
-            const why = at('.cover__err');
-            const refused = new Promise((done) => { new MutationObserver(done).observe(why, { childList: true }); });
-            const picked = new DataTransfer();
-            for (let i = 0; i < 2; i++) at<HTMLButtonElement>('.top__acts button[type="submit"]').click();
-            picked.items.add(new File(['x'], 'cover', { type: 'image/png' }));
-            at<HTMLInputElement>('.cover__file').files = picked.files;
-            at('.cover__file').dispatchEvent(new Event('change', { bubbles: true }));
-            await refused;
-            for (let i = 0; i < 9; i++) await null; // the script goes on after it has said why
-
-            return [why.textContent, at('#state').textContent, document.documentElement.hasAttribute('data-unsaved')];
-        });
-        expect(meanwhile).toEqual(['No room.', 'Saving…', true]);
-        arrive();
+        for (let times = 0; times < 2; times++) await save.click();
+        await pick(page, 'image/png');
+        await expect(page.locator('.cover__err')).toHaveText('No room.');
+        expect(await state()).toBe(GOING);
+        expect(await browserAsks()).toBe(true);
+        await arrive();
         await expect.poll(state).toBe('Saved');
         await expect(title).toHaveValue('New title');
+        expect(await browserAsks()).toBe(false);
     });
 
     test('is asked about by the window it stands in, until it is stored', async ({ page }) => {
         const windows = page.locator('#wm-layer .os-win');
         const question = page.locator('dialog.os-question');
         await page.goto('/os', { waitUntil: 'domcontentloaded' });
+        // The apps are in Focus, wherever the OS opens. With the assistant off there is nothing else, and no tab.
+        await expect(page.locator('.os-topbar')).toBeVisible({ timeout: 10_000 });
+        const focus = page.locator('.os-modebtn[data-mode="focus"]');
+        if (await focus.count() > 0) await focus.click();
         await page.locator('.os-launcher-default [data-act="open-dialog"][data-skill="Content"]').first().click();
         const win = windows.filter({ has: page.locator('.os-win__title', { hasText: 'Content' }) }).last();
         await expect(win.locator('iframe')).toBeVisible({ timeout: 10_000 });

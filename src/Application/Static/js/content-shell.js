@@ -24,16 +24,23 @@
   if (!form) { return; }
 
   var state = document.getElementById('state');
-  var dirty = false;
-  var sent = false;
+  var dirty = false;  // changed since it was sent last
+  var going = false;  // a save is on its way
+  var sent = false;   // and what it took along is stored nowhere yet
+  var wanted = false; // Save was pressed while it had to wait
+  var picking = false; // a file is being chosen, for a field that is on the page now
 
   // --- is my work safe? ---------------------------------------------------
   //
   // An author who cannot tell saved from unsaved saves constantly, or not at
   // all. Three words in the bar remove the question.
 
-  function setState(next) {
-    if (!state) { return; }
+  function show() {
+    // The OS reads it before it closes a window: the frame is taken off the
+    // page, and the browser asks nothing about that.
+    document.documentElement.toggleAttribute('data-unsaved', atRisk());
+    var next = dirty && !wanted ? 'dirty' : busy() ? 'saving' : 'clean';
+    if (!state || state.dataset.state === next) { return; }
     state.dataset.state = next;
     state.textContent = next === 'dirty' ? t('state.dirty', 'Unsaved changes')
       : next === 'saving' ? t('state.saving', 'Saving…')
@@ -41,44 +48,31 @@
   }
 
   // What there is to lose: a change, a picture on its way, and a text that was
-  // sent, until the answer is here. The OS reads it before it closes a window:
-  // the frame is taken off the page, and the browser asks nothing about that.
-  function tell() {
-    document.documentElement.toggleAttribute('data-unsaved', dirty || sent || pending > 0);
-  }
+  // sent, until the answer is here.
+  function atRisk() { return dirty || sent || pending > 0; }
+
+  // One save at a time. And one over an upload would post the PREVIOUS id: the
+  // author would watch the picture they chose not arrive, with nothing to explain it.
+  function busy() { return going || pending > 0; }
 
   function markDirty() {
-    if (dirty) { return; }
     dirty = true;
-    tell();
-    setState('dirty');
+    show();
   }
 
   // A file that was picked is no change yet: it is one when it has arrived.
-  function wrote(event) { if (event.target.type !== 'file') { markDirty(); } }
-
-  form.addEventListener('input', wrote);
-  form.addEventListener('change', wrote);
+  form.addEventListener('input', function (event) { if (event.target.type !== 'file') { markDirty(); } });
+  // A field says `change` when it is left, and it may have been saved by then. Of a block that was added,
+  // moved or taken away nothing else is said (content-blocks.js).
+  form.addEventListener('change', function (event) { if (event.target.matches('[data-blocks]')) { markDirty(); } });
   // Trix writes through a hidden input, whose programmatic updates raise no
   // input event — so the editor's own change event is the only signal here.
   document.addEventListener('trix-change', markDirty);
 
-  form.addEventListener('submit', function (event) {
-    // Saving mid-upload would post the PREVIOUS id — the author would watch the
-    // picture they chose not arrive, with nothing to explain it. Nothing is
-    // sent, so the page stays as unsaved as it was.
-    if (pending > 0) { event.preventDefault(); return; }
-    setState('saving');
-    // The browser is not to ask about the save itself. Where nothing was
-    // changed since the answer before, what is sent is what is stored.
-    sent = sent || dirty;
-    dirty = false;
-  });
-
   // The browser only honours this when the author has interacted with the
   // page, which is exactly when there is something to lose.
   window.addEventListener('beforeunload', function (event) {
-    if (!dirty && pending === 0) { return; }
+    if (!atRisk()) { return; }
     event.preventDefault();
     event.returnValue = '';
   });
@@ -87,9 +81,161 @@
   document.addEventListener('keydown', function (event) {
     if ((event.ctrlKey || event.metaKey) && (event.key === 's' || event.key === 'S')) {
       event.preventDefault();
-      if (typeof form.requestSubmit === 'function') { form.requestSubmit(); } else { form.submit(); }
+      pressSave();
     }
   });
+
+  function pressSave() { form.querySelector('.top__acts [type="submit"]').click(); }
+
+  // The input for a picture into the text is no part of the form: the editor puts it at the end of the page.
+  ['click', 'change', 'cancel'].forEach(function (type) {
+    document.addEventListener(type, function (event) { if (event.target.type === 'file') { picking = type === 'click'; } });
+  });
+
+  // --- saving -------------------------------------------------------------
+  //
+  // The page stays, and the answer is put into it. A form that is posted goes
+  // to whatever answers: the page of a gateway in trouble, the browser's own
+  // for a line that is down, one that says sign in. The text goes with the page
+  // it was on, and nobody else has it.
+
+  // Long for a slow line, and nobody waits for ever for a dead one.
+  var SAVE_TIMEOUT_MS = 60000;
+
+  form.addEventListener('submit', function (event) {
+    event.preventDefault();
+    if (busy()) { wanted = true; show(); return; }
+    save();
+  });
+
+  /** Something that Save had to wait for has come. Pressed again, it waits for the rest. */
+  function goOn() {
+    var goes = wanted && dirty;
+    wanted = wanted && busy();
+    show();
+    if (goes) { pressSave(); }
+  }
+
+  function save() {
+    var fields = new URLSearchParams();
+    // The lines end as a posted form ends them.
+    new FormData(form).forEach(function (value, name) { fields.append(name, value.replace(/\r\n|\r|\n/g, '\r\n')); });
+    fields.set('_csrf', csrfToken());
+    var limit = new AbortController();
+    setTimeout(function () { limit.abort(); }, SAVE_TIMEOUT_MS);
+    going = true;
+    sent = dirty;
+    dirty = false;
+    show();
+
+    fetch(form.getAttribute('action'), {
+      method: 'POST',
+      body: fields,
+      headers: { 'Accept': 'text/html' },
+      signal: limit.signal,
+    })
+      .then(function (response) { return response.text().then(function (html) { return { status: response.status, html: html }; }); })
+      .catch(function () { return { status: 0, html: '' }; })
+      .then(function (answer) {
+        var page = new DOMParser().parseFromString(answer.html, 'text/html');
+        var theirs = page.querySelector('form[data-editor]');
+        going = false;
+        say(theirs ? theirs.querySelector('.notice') : notice(whyNot(answer.status)));
+        if (theirs && !theirs.hasAttribute('data-unsaved')) {
+          sent = false;
+          stored(theirs, page.title);
+        } else {
+          // Refused, or as unsaved as it was. And the author reads why before it goes again.
+          dirty = dirty || sent || theirs !== null;
+          wanted = false;
+        }
+        goOn();
+      });
+  }
+
+  function whyNot(status) {
+    if (status === 401) {
+      return t('save.signed_out', 'Not saved: you are signed out. Sign in again in another tab, then press Save here: the text is still on this page.');
+    }
+    if (status === 404) {
+      return t('save.gone', 'Not saved: there is no such record any more. The text is still on this page: copy it.');
+    }
+    if (status >= 400 && status < 500) {
+      return t('save.refused', 'Not saved ({{status}}). The text is still on this page: try again, or copy it.').replace('{{status}}', status);
+    }
+
+    return t('save.no_answer', 'The site gave no proper answer, so this text may not be saved. It is still on this page: check your connection and press Save again.');
+  }
+
+  function notice(text) {
+    var made = document.createElement('p');
+    made.className = 'notice notice--bad';
+    made.setAttribute('role', 'alert');
+    made.textContent = text;
+    return made;
+  }
+
+  /** Under the bar, in the place of what was said there before. */
+  function say(what) {
+    var before = form.querySelector('.notice');
+    if (before) { before.remove(); }
+    form.querySelector('.top').after(what);
+  }
+
+  /** It is stored, and the page that came back shows the record as it is now. */
+  function stored(theirs, title) {
+    var link = form.querySelector('.top__acts a');
+    var now = theirs.querySelector('.top__acts a');
+    document.title = title;
+    if (link) { link.remove(); }
+    if (now) { form.querySelector('.top__acts').prepend(now); }
+    // Whose the metadata is said to be: nobody types there.
+    var whose = form.querySelectorAll('.seo .tag');
+    theirs.querySelectorAll('.seo .tag').forEach(function (tag, i) { if (whose[i]) { whose[i].replaceWith(tag.cloneNode(true)); } });
+    // Which may be other than what was typed: a title that was trimmed, markup that is not let in. It does not go over
+    // what was typed since, nor take the place away from under a picture that is still coming, or being chosen.
+    var old = form.querySelector('.body');
+    var fresh = theirs.querySelector('.body');
+    if (!dirty && pending === 0 && !picking && values(old) !== values(fresh)) { renew(old, fresh); }
+  }
+
+  /**
+   * What the fields hold, however its markup is written: the server says `<br />` where the editor says `<br>`.
+   * The editor's toolbar has a field of its own, for the address of a link.
+   */
+  function values(body) {
+    var box = document.implementation.createHTMLDocument('').createElement('div');
+    return JSON.stringify(Array.prototype.map.call(body.querySelectorAll('[name]:not([data-trix-input])'), function (field) {
+      box.innerHTML = field.value;
+      return [field.name, box.innerHTML];
+    }));
+  }
+
+  /** The fresh fields in the place of the old ones, as far down and with the caret where it was. */
+  function renew(old, fresh) {
+    var at = controls(old).indexOf(document.activeElement);
+    var count = controls(old).length;
+    var caret = at === -1 ? null : caretOf(document.activeElement);
+    var down = scrolled(old).map(function (part) { return part.scrollTop; });
+    old.replaceWith(fresh);
+    if (at !== -1 && controls(fresh).length === count) { putCaret(controls(fresh)[at], caret); }
+    scrolled(fresh).forEach(function (part, i) { part.scrollTop = down[i] || 0; });
+  }
+
+  function controls(body) {
+    return Array.prototype.slice.call(body.querySelectorAll('input:not([type="hidden"]), textarea, select, button, trix-editor'));
+  }
+
+  function scrolled(body) { return Array.prototype.slice.call(body.querySelectorAll('.canvas, .panel__body')); }
+
+  function caretOf(control) {
+    return control.editor ? control.editor.getSelectedRange() : [control.selectionStart, control.selectionEnd, control.selectionDirection];
+  }
+
+  function putCaret(control, caret) {
+    control.focus();
+    if (control.editor) { control.editor.setSelectedRange(caret); } else if (typeof caret[0] === 'number') { control.setSelectionRange(caret[0], caret[1], caret[2]); }
+  }
 
   // --- the properties drawer ----------------------------------------------
 
@@ -144,12 +290,14 @@
   // (content-editor.js tells of those).
   var pending = 0;
 
-  function uploads(by) {
+  // One that failed takes the picture out of what Save was pressed for: the
+  // author is told, and decides.
+  function uploads(by, failed) {
     pending += by;
-    setState(pending > 0 ? 'saving' : dirty ? 'dirty' : sent ? 'saving' : 'clean');
-    tell();
+    if (failed) { wanted = false; }
+    goOn();
   }
-  form.addEventListener('cms:upload', function (event) { uploads(event.detail); });
+  form.addEventListener('cms:upload', function (event) { uploads(event.detail.by, event.detail.failed); });
 
   function bumpGeneration(cover) {
     if (!cover) { return 0; }
@@ -157,9 +305,11 @@
     return cover.__coverGeneration;
   }
 
+  // Not the one this page was made with: somebody whose session ended here may
+  // have signed in again in another tab, and the cookie has the token of that one.
   function csrfToken() {
-    var input = form.querySelector('input[name="_csrf"]');
-    return input ? input.value : '';
+    var cookie = /(?:^|;\s*)XSRF-TOKEN=([^;]*)/.exec(document.cookie);
+    return cookie ? decodeURIComponent(cookie[1]) : '';
   }
 
   function coverShow(cover, assetId, url) {
@@ -225,7 +375,7 @@
           // The server says which collection refused it and why — wrong format,
           // too large, over quota — and the author is standing there waiting.
           coverFail(cover, (result.body && result.body.error) || t('image.save_failed', 'Could not save the image.'));
-          return;
+          return true;
         }
         coverShow(cover, result.body.assetId, result.body.url);
       })
@@ -234,8 +384,9 @@
         coverFail(cover, limit.signal.aborted
           ? t('upload.too_slow', 'The upload is taking too long. Try again.')
           : t('image.save_failed', 'Could not save the image.'));
+        return true;
       })
-      .then(function () { clearTimeout(timer); uploads(-1); });
+      .then(function (failed) { clearTimeout(timer); uploads(-1, failed); });
   });
 
   form.addEventListener('click', function (event) {
@@ -252,5 +403,5 @@
 
   // A save the server refused comes back with what was typed, and that is
   // stored nowhere yet.
-  if (form.hasAttribute('data-unsaved')) { markDirty(); } else { setState('clean'); }
+  if (form.hasAttribute('data-unsaved')) { markDirty(); }
 })();

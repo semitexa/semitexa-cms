@@ -74,7 +74,7 @@ final class ContentSaveHandler implements TypedHandlerInterface
         $editor = $editorId === '' ? $this->editorForRef($ref) : $this->surfaces->editor($editorId);
 
         if ($editor === null) {
-            return $this->html($resource, $this->answers->renderMissing($ref));
+            return $this->missing($resource, $ref);
         }
 
         // What the record looks like BEFORE the write, because that is the only
@@ -84,7 +84,7 @@ final class ContentSaveHandler implements TypedHandlerInterface
         // save into: fail closed rather than write unexamined markup.
         $before = $editor->load($ref);
         if ($before === null) {
-            return $this->html($resource, $this->answers->renderMissing($ref));
+            return $this->missing($resource, $ref);
         }
 
         $submitted = self::declaredValues($before, $payload->submittedValues());
@@ -107,6 +107,7 @@ final class ContentSaveHandler implements TypedHandlerInterface
         // to retype what is already there, or to hunt for damage that does not
         // exist.
         $contentSaved = false;
+        $values = $submitted;
 
         try {
             if ($error === null) {
@@ -127,6 +128,7 @@ final class ContentSaveHandler implements TypedHandlerInterface
             if ($error === null && isset($clean)) {
                 $editor->save($ref, $clean->values);
                 $contentSaved = true;
+                $values = $clean->values;
                 // What the allowlist would not take. Said here rather than
                 // swallowed: an article emptied of its pictures under
                 // «Saved.» is discovered by reopening it, which is the
@@ -165,11 +167,8 @@ final class ContentSaveHandler implements TypedHandlerInterface
         // normalised title or a generated slug would otherwise be invisible
         // until the next open. Refused, what was sent comes back as it was
         // sent: the record holds the text before it, and nobody else has this one.
-        $draft = $contentSaved ? $editor->load($ref) : $before->withValues($submitted);
-
-        if ($draft === null) {
-            return $this->html($resource, $this->answers->renderMissing($ref));
-        }
+        // Stored by a module that then keeps it under another ref, it is what was stored.
+        $draft = ($contentSaved ? $editor->load($ref) : null) ?? $before->withValues($values);
 
         return $this->html($resource, $this->page->render(
             $draft,
@@ -305,6 +304,12 @@ final class ContentSaveHandler implements TypedHandlerInterface
         }
 
         $this->seo->touch($ref, $editorId, $this->seoDrain->fingerprint($draft));
+    }
+
+    /** Nothing was saved, and by the status the page that has the text knows it: js/content-shell.js. */
+    private function missing(ResourceResponse $resource, string $ref): ResourceResponse
+    {
+        return $this->html($resource, $this->answers->renderMissing($ref))->setStatusCode(404);
     }
 
     private function html(ResourceResponse $resource, string $html): ResourceResponse
