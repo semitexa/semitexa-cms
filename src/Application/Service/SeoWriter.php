@@ -12,6 +12,7 @@ use Semitexa\Core\Attribute\AsService;
 use Semitexa\Core\Attribute\InjectAsReadonly;
 use Semitexa\Core\Log\LoggerInterface;
 use Semitexa\Llm\Application\Service\LlmProviderResolver;
+use Semitexa\Llm\Attribute\AsksLlmRoute;
 use Semitexa\Assistant\Application\Service\Planner;
 use Semitexa\Llm\Domain\Model\LlmRequest;
 use Semitexa\Prompt\Application\Service\PromptRenderer;
@@ -34,6 +35,7 @@ use Semitexa\Ssr\Application\Service\Seo\JsonLdCheck;
  * none — a search engine flags it, where absence costs nothing.
  */
 #[AsService]
+#[AsksLlmRoute('seo', title: 'Texts for search engines')]
 final class SeoWriter
 {
     /** How much of the page to show the model. Enough to describe, not to bore. */
@@ -89,7 +91,7 @@ final class SeoWriter
 
         $rendered = $this->renderer()->render($prompt, [], $this->prompts);
 
-        $response = $this->providers->provider()->complete(new LlmRequest(
+        $response = $this->providers->route('seo')->complete(new LlmRequest(
             systemPrompt: $rendered->system,
             userMessage: 'Write the metadata for this page.',
             history: [],
