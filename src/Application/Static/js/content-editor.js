@@ -33,13 +33,14 @@
   // dead connection does not hold the attachment forever.
   var UPLOAD_TIMEOUT_MS = 120000;
 
-  function csrfToken(form) {
-    var input = form && form.querySelector('input[name="_csrf"]');
-    return input ? input.value : '';
+  // The session there is by now has it in the cookie, as in content-shell.js.
+  function csrfToken() {
+    var cookie = /(?:^|;\s*)XSRF-TOKEN=([^;]*)/.exec(document.cookie);
+    return cookie ? decodeURIComponent(cookie[1]) : '';
   }
 
-  function tell(form, by) {
-    if (form) { form.dispatchEvent(new CustomEvent('cms:upload', { detail: by })); }
+  function tell(form, by, failed) {
+    if (form) { form.dispatchEvent(new CustomEvent('cms:upload', { detail: { by: by, failed: failed } })); }
   }
 
   function announce(editor, message) {
@@ -70,8 +71,9 @@
 
     var data = new FormData();
     data.append('file', attachment.file);
-    data.append('_csrf', csrfToken(form));
+    data.append('_csrf', csrfToken());
 
+    var arrived = false;
     var request = new XMLHttpRequest();
     request.open('POST', UPLOAD_URL, true);
     request.setRequestHeader('Accept', 'application/json');
@@ -92,6 +94,7 @@
 
       if (request.status >= 200 && request.status < 300 && body && body.url) {
         attachment.setAttributes({ url: body.url, href: body.url });
+        arrived = true;
         return;
       }
 
@@ -116,8 +119,8 @@
     });
 
     // Save waits for it (content-shell.js): the text posted now would hold no picture.
-    request.addEventListener('loadend', function () { tell(form, -1); });
-    tell(form, 1);
+    request.addEventListener('loadend', function () { tell(form, -1, !arrived); });
+    tell(form, 1, false);
     request.send(data);
   });
 })();

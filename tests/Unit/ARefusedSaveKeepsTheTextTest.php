@@ -29,6 +29,8 @@ use Semitexa\Orm\OrmManager;
 use Semitexa\Ssr\Application\Service\Asset\ModuleAssetRegistry;
 use Semitexa\Ssr\Application\Service\Asset\ModuleAssetResolver;
 use Semitexa\Weave\Domain\Contract\GraphStoreInterface;
+use Semitexa\Weave\Domain\Enum\NodeKind;
+use Semitexa\Weave\Domain\Model\Node;
 
 /**
  * A save that was refused is not a reason to lose an hour of writing.
@@ -79,6 +81,7 @@ final class ARefusedSaveKeepsTheTextTest extends TestCase
         $caches->setValue(null, [ProjectRoot::get() => [AsContentEditor::class => [StoredArticle::class]]]);
         StoredArticle::$values = ['title' => 'Old title', 'day' => '2026-12-01', 'body' => '<div>Old text</div>'];
         StoredArticle::$refuses = null;
+        StoredArticle::$moves = false;
     }
 
     protected function tearDown(): void
@@ -90,29 +93,10 @@ final class ARefusedSaveKeepsTheTextTest extends TestCase
     /** @return array{state: string, unsaved: bool, title: string, body: string, day: string, search: string, notice: string} what the page says */
     private function saving(string $title, string $body, string $day = '2026-12-25', ?string $description = null): array
     {
-        $page = new ContentEditorPage();
-        (new \ReflectionProperty($page, 'seoStore'))->setValue($page, $this->seo);
-        $handler = new ContentSaveHandler();
-        foreach ([
-            'graph' => $this->createStub(GraphStoreInterface::class),
-            'surfaces' => new ContentSurfaceRegistry(),
-            'page' => $page,
-            'answers' => new ContentAnswerPage(),
-            'sanitizer' => new ContentHtmlSanitizer(),
-            'seo' => $this->seo,
-            'seoDrain' => new SeoDrain(),
-        ] as $name => $service) {
-            (new \ReflectionProperty($handler, $name))->setValue($handler, $service);
-        }
-        $payload = new ContentSavePayload();
-        $payload->setRef('stored:article');
-        $payload->setHttpRequest(new Request('POST', '/os/app/cms/save', [], [], [
-            'title' => $title, 'body' => $body, 'day' => $day,
-        ] + ($description === null ? [] : ['seo' => ['title' => '', 'description' => $description]]), [], []));
-
-        $html = $handler->handle($payload, new ResourceResponse())->getContent();
+        $answer = $this->answer('stored:article', $title, $body, $day, $description);
+        self::assertSame(200, $answer->getStatusCode());
         $shown = new \DOMDocument();
-        self::assertTrue(@$shown->loadHTML('<?xml encoding="UTF-8">' . $html));
+        self::assertTrue(@$shown->loadHTML('<?xml encoding="UTF-8">' . $answer->getContent()));
         $find = new \DOMXPath($shown);
         $value = static fn (string $path): string => (string) $find->evaluate("string({$path})");
         self::assertSame(1, $find->query('//input[@name="title"]')->length, 'an empty title too has a field to fill in');
@@ -126,6 +110,34 @@ final class ARefusedSaveKeepsTheTextTest extends TestCase
             'search' => $value('//input[@name="seo[title]"]/@placeholder') . ': ' . $value('//textarea[@name="seo[description]"]'),
             'notice' => $value('//p[contains(@class, "notice")]'),
         ];
+    }
+
+    private function answer(string $ref, string $title, string $body, string $day = '2026-12-25', ?string $description = null): ResourceResponse
+    {
+        $page = new ContentEditorPage();
+        (new \ReflectionProperty($page, 'seoStore'))->setValue($page, $this->seo);
+        $graph = $this->createStub(GraphStoreInterface::class);
+        // The site's map names the editor of a record that is gone.
+        $graph->method('nodeByRef')->willReturnCallback(static fn (string $ref): ?Node => $ref === 'stored:gone' ? new Node('n1', NodeKind::Page, 'Gone', ['editor' => 'stored'], ref: $ref) : null);
+        $handler = new ContentSaveHandler();
+        foreach ([
+            'graph' => $graph,
+            'surfaces' => new ContentSurfaceRegistry(),
+            'page' => $page,
+            'answers' => new ContentAnswerPage(),
+            'sanitizer' => new ContentHtmlSanitizer(),
+            'seo' => $this->seo,
+            'seoDrain' => new SeoDrain(),
+        ] as $name => $service) {
+            (new \ReflectionProperty($handler, $name))->setValue($handler, $service);
+        }
+        $payload = new ContentSavePayload();
+        $payload->setRef($ref);
+        $payload->setHttpRequest(new Request('POST', '/os/app/cms/save', [], [], [
+            'title' => $title, 'body' => $body, 'day' => $day,
+        ] + ($description === null ? [] : ['seo' => ['title' => '', 'description' => $description]]), [], []));
+
+        return $handler->handle($payload, new ResourceResponse());
     }
 
     #[Test]
@@ -207,6 +219,36 @@ final class ARefusedSaveKeepsTheTextTest extends TestCase
         ], $this->saving('  New   title ', '<div>New text</div>', description: 'For the search'));
     }
 
+    /** The page that has the text learns by the status that nothing was stored (js/content-shell.js), whatever the words. */
+    #[Test]
+    #[TestWith(['stored:gone'])] // its module has it no more
+    #[TestWith(['nobody:s'])] // and this one no module knows
+    public function a_record_that_is_not_there_is_not_found(string $ref): void
+    {
+        $answer = $this->answer($ref, 'New title', '<div>New text</div>');
+
+        self::assertSame(404, $answer->getStatusCode());
+        self::assertStringContainsString("Nothing to open for “{$ref}”.", $answer->getContent());
+        self::assertSame('Old title', StoredArticle::$values['title']);
+    }
+
+    /** A module may keep a record under another name than it was opened with: what was stored is shown, not that it is gone. */
+    #[Test]
+    public function a_record_that_moved_with_the_save_is_shown_as_it_was_stored(): void
+    {
+        StoredArticle::$moves = true;
+
+        self::assertSame([
+            'state' => 'clean: Saved',
+            'unsaved' => false,
+            'title' => '  New title',
+            'body' => '<div>New text</div>',
+            'day' => '2026-12-25',
+            'search' => 'A title a machine wrote: For the search',
+            'notice' => 'Saved.',
+        ], $this->saving('  New title', '<div>New text<script>alert(1)</script></div>', description: 'For the search'));
+    }
+
     /** The two are stored one after the other: the text is safe, and what is said about it for the search is here only. */
     #[Test]
     #[TestWith(['CREATE TRIGGER full BEFORE UPDATE ON cms_content_seo BEGIN SELECT RAISE(ABORT, "No room."); END', 'A title a machine wrote: '])]
@@ -258,6 +300,11 @@ final class StoredArticle implements ContentEditorInterface
 
     public static ?\Throwable $refuses = null;
 
+    /** Whether a save gives the record another ref than it was saved under. */
+    public static bool $moves = false;
+
+    private bool $moved = false;
+
     public function editorId(): string
     {
         return 'stored';
@@ -265,6 +312,10 @@ final class StoredArticle implements ContentEditorInterface
 
     public function load(string $ref): ?ContentDraft
     {
+        if ($this->moved || $ref !== 'stored:article') {
+            return null;
+        }
+
         return new ContentDraft($ref, self::$values['title'], [
             ContentField::line('title', 'Title', self::$values['title'], true),
             ContentField::html('body', 'Text', self::$values['body'], true),
@@ -278,5 +329,6 @@ final class StoredArticle implements ContentEditorInterface
             throw self::$refuses;
         }
         self::$values = ['title' => (string) preg_replace('/\s+/', ' ', trim($values['title']))] + $values;
+        $this->moved = self::$moves;
     }
 }
