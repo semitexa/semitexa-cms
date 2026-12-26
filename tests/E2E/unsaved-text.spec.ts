@@ -196,6 +196,9 @@ test.describe('what was typed and not stored', () => {
             [(route: Route) => route.fulfill({ status: 413 }), 'Not saved (413). The text is still on this page: try again, or copy it.'],
             [(route: Route) => route.fulfill({ contentType: 'text/html', body: '<form>Who are you?</form>' }), noAnswer],
             [(route: Route) => route.fulfill({ status: 409 }), 'Not saved (409). The text is still on this page: try again, or copy it.'],
+            // The editor's page as it is when somebody opens it, and one that has not come whole.
+            [(route: Route) => route.fulfill({ contentType: 'text/html', body: '<form data-editor><div class="body"></div></form>' }), noAnswer],
+            [(route: Route) => route.fulfill({ contentType: 'text/html', body: '<form data-editor><p class="notice">Saved.</p></form>' }), noAnswer],
             [(route: Route) => route.abort(), noAnswer],
         ] as const) {
             await page.route('**/os/app/cms/save', answer, { times: 1 });
@@ -203,7 +206,7 @@ test.describe('what was typed and not stored', () => {
             await save.evaluate((el: HTMLButtonElement) => { el.click(); el.click(); });
             await said(why);
         }
-        expect(saves).toHaveLength(5);
+        expect(saves).toHaveLength(7);
 
         // Nobody waits longer than a minute.
         await page.route('**/os/app/cms/save', () => {}, { times: 1 });
@@ -365,6 +368,15 @@ test.describe('what was typed and not stored', () => {
             await expect(description.locator('textarea')).toHaveValue(words);
             await expect.poll(state).toBe('Saved');
         }
+
+        // A title is no markup: what differs in it only for the eye differs.
+        await page.route('**/os/app/cms/save', async (route) => {
+            const response = await route.fetch();
+            await route.fulfill({ response, body: (await response.text()).replaceAll('&lt;b &gt;', '&lt;b&gt;') });
+        }, { times: 1 });
+        await title.fill('What <b > is for');
+        await page.keyboard.press('Control+s');
+        await expect(title).toHaveValue('What <b> is for');
 
         // In another field it would write into that one.
         await page.route('**/os/app/cms/save', async (route) => {

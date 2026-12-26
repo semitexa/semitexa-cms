@@ -139,6 +139,8 @@
       .then(function (answer) {
         var page = new DOMParser().parseFromString(answer.html, 'text/html');
         var theirs = page.querySelector('form[data-editor]');
+        // Only the editor's whole page with a word about the save is an answer to it.
+        if (theirs && !(theirs.querySelector('.notice') && theirs.querySelector('.body'))) { theirs = null; }
         going = false;
         say(theirs ? theirs.querySelector('.notice') : notice(whyNot(answer.status)));
         if (theirs && !theirs.hasAttribute('data-unsaved')) {
@@ -200,12 +202,13 @@
   }
 
   /**
-   * What the fields hold, however its markup is written: the server says `<br />` where the editor says `<br>`.
-   * The editor's toolbar has a field of its own, for the address of a link.
+   * What the fields hold, however the markup in one is written: the server says `<br />` where the editor says `<br>`.
+   * What is typed as it is, is compared as it is. The editor's toolbar has a field of its own, for the address of a link.
    */
   function values(body) {
     var box = document.implementation.createHTMLDocument('').createElement('div');
     return JSON.stringify(Array.prototype.map.call(body.querySelectorAll('[name]:not([data-trix-input])'), function (field) {
+      if (field.type !== 'hidden') { return [field.name, field.value]; }
       box.innerHTML = field.value;
       return [field.name, box.innerHTML];
     }));
