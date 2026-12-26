@@ -586,6 +586,19 @@ final class ARefusedSaveKeepsTheTextTest extends TestCase
         self::assertStringStartsWith($notice, $this->saving('My  title x', '<div>One<br>two, and three</div>', shown: $this->own)['notice']);
     }
 
+    /** In a line of plain text a tag is what somebody typed: no part of it is the module's to add. */
+    #[Test]
+    public function an_attribute_typed_in_a_plain_line_is_a_change_from_elsewhere(): void
+    {
+        $this->shown = $this->opened();
+        StoredArticle::$meanwhile = static function (): void { StoredArticle::$values['title'] = 'See <a rel="b">x</a>'; };
+        $this->saving('See  <a rel="a">x</a>', '<div>New text</div>', shown: $this->shown);
+        StoredArticle::$meanwhile = null;
+
+        self::assertStringContainsString('(Title)', $this->saving('See <a rel="a">x</a> too', '<div>New text</div>', shown: $this->own)['notice']);
+        self::assertSame('See <a rel="b">x</a>', StoredArticle::$values['title']);
+    }
+
     /** A document of blocks is text with escaped quotes. Where a link in it leads is as much of it as in any other. */
     #[Test]
     public function another_link_in_a_block_is_a_change_from_elsewhere(): void

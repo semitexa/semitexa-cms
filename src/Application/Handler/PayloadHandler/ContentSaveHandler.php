@@ -214,20 +214,23 @@ final class ContentSaveHandler implements TypedHandlerInterface
 
     /**
      * What was sent, as the record has it where that is only the module's own way to write the same: its spaces, and
-     * what a cleaning adds to a tag. Taken for a text from another page, it would have the author asked about their own
-     * words. Nothing else is forgiven: one question too many costs less than a change that nobody hears of.
+     * in a field of HTML what a cleaning adds to a tag. Elsewhere a tag is what somebody typed, or a part of a document
+     * of blocks. Taken for a text from another page, it would have the author asked about their own words. Nothing else
+     * is forgiven: one question too many costs less than a change that nobody hears of.
      *
      * @param array<string, string> $values
      * @return array<string, string>
      */
     private static function asWritten(array $values, ContentDraft $stored): array
     {
-        $bare = static fn (string $value): string => trim(preg_replace(['/>\s+</u', '/\s+/u'], ['><', ' '], preg_replace_callback(
+        $spaces = static fn (string $value): string => trim(preg_replace(['/>\s+</u', '/\s+/u'], ['><', ' '], $value) ?? $value);
+        $tags = static fn (string $value): string => $spaces(preg_replace_callback(
             '/<\w[^>]*>/u',
             static fn (array $tag): string => (string) preg_replace('/\s(?:rel|target|loading|decoding)="[^"]*"|\s*\/(?=>$)/u', '', $tag[0]),
             $value,
-        ) ?? $value) ?? $value);
+        ) ?? $value);
         foreach ($stored->fields as $field) {
+            $bare = $field->kind === ContentField::HTML ? $tags : $spaces;
             if (isset($values[$field->name]) && $bare($values[$field->name]) === $bare($field->value)) {
                 $values[$field->name] = $field->value;
             }
