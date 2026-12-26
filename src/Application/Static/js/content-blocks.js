@@ -151,7 +151,7 @@
     if (target.hasAttribute('data-block-add')) {
       var made = newBlock(list, target.getAttribute('data-block-add'));
       if (made) list.appendChild(made);
-      collect(list);
+      changed(list);
       return;
     }
 
@@ -160,7 +160,7 @@
 
     if (target.hasAttribute('data-block-remove')) {
       article.parentNode.removeChild(article);
-      collect(list);
+      changed(list);
       return;
     }
 
@@ -171,9 +171,15 @@
       // which keeps one code path and cannot drift out of step with itself.
       up ? article.parentNode.insertBefore(article, sibling)
          : article.parentNode.insertBefore(sibling, article);
+      changed(list);
     }
-    collect(list);
   });
+
+  // A press of a button is no input to the browser. Said as a change, it is
+  // written like one, below, and the page knows it has something unsaved.
+  function changed(list) {
+    list.dispatchEvent(new Event('change', { bubbles: true }));
+  }
 
   // Layout is chosen with a select, so the page is written the moment it
   // changes: an author who picks «Center» and closes the window should not

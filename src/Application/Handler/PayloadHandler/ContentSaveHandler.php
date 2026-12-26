@@ -96,6 +96,8 @@ final class ContentSaveHandler implements TypedHandlerInterface
         $error = self::missingRequired($before, $submitted)
             ?? self::malformedDate($before, $submitted);
         $warning = null;
+        // Until it is stored, the page has the only copy of it.
+        $seo = $payload->submittedSeo();
 
         // Whether the author's text reached the record. Everything after that
         // write — the metadata, the translation and SEO queues — is separate
@@ -130,7 +132,8 @@ final class ContentSaveHandler implements TypedHandlerInterface
                 // «Saved.» is discovered by reopening it, which is the
                 // worst moment and the wrong person to discover it.
                 $warning = $clean->notice(CmsText::t(...));
-                $this->saveSeo($ref, $editor->editorId(), $payload->submittedSeo());
+                $this->saveSeo($ref, $editor->editorId(), $seo);
+                $seo = [];
                 $this->queueTranslation($ref, $editor->editorId());
                 $saved = $editor->load($ref);
                 if ($saved !== null) {
@@ -144,18 +147,25 @@ final class ContentSaveHandler implements TypedHandlerInterface
                 $contentSaved,
                 $warning,
                 CmsText::t('save.failed', [], 'Could not save. Try again.'),
-                CmsText::t(
+                // Let go above, it is stored: then a queue failed, and nothing on the page is unsaved.
+                $seo === [] ? CmsText::t(
+                    'save.queue_failed',
+                    [],
+                    'The text was saved, but its automatic translation or search metadata was not queued. Save again.',
+                ) : CmsText::t(
                     'save.seo_failed',
                     [],
-                    'The text was saved, but the search metadata was not. Open the record and save it again.',
+                    'The text was saved, but the search metadata was not. Save again.',
                 ),
             );
         }
 
-        // Reload rather than echo the submitted values back: what the record
-        // now holds is the only honest thing to show, and a normalised title or
-        // a generated slug would otherwise be invisible until the next open.
-        $draft = $editor->load($ref);
+        // Saved, the record is read again rather than the submitted values
+        // echoed: what it now holds is the only honest thing to show, and a
+        // normalised title or a generated slug would otherwise be invisible
+        // until the next open. Refused, what was sent comes back as it was
+        // sent: the record holds the text before it, and nobody else has this one.
+        $draft = $contentSaved ? $editor->load($ref) : $before->withValues($submitted);
 
         if ($draft === null) {
             return $this->html($resource, $this->answers->renderMissing($ref));
@@ -167,6 +177,7 @@ final class ContentSaveHandler implements TypedHandlerInterface
             $error === null ? CmsText::t('save.saved', [], 'Saved.') : null,
             $error,
             $warning,
+            $seo,
         ));
     }
 

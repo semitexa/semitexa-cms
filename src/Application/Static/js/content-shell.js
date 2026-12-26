@@ -25,6 +25,7 @@
 
   var state = document.getElementById('state');
   var dirty = false;
+  var sent = false;
 
   // --- is my work safe? ---------------------------------------------------
   //
@@ -39,27 +40,45 @@
       : t('state.saved', 'Saved');
   }
 
+  // What there is to lose: a change, a picture on its way, and a text that was
+  // sent, until the answer is here. The OS reads it before it closes a window:
+  // the frame is taken off the page, and the browser asks nothing about that.
+  function tell() {
+    document.documentElement.toggleAttribute('data-unsaved', dirty || sent || pending > 0);
+  }
+
   function markDirty() {
     if (dirty) { return; }
     dirty = true;
+    tell();
     setState('dirty');
   }
 
-  form.addEventListener('input', markDirty);
-  form.addEventListener('change', markDirty);
+  // A file that was picked is no change yet: it is one when it has arrived.
+  function wrote(event) { if (event.target.type !== 'file') { markDirty(); } }
+
+  form.addEventListener('input', wrote);
+  form.addEventListener('change', wrote);
   // Trix writes through a hidden input, whose programmatic updates raise no
   // input event — so the editor's own change event is the only signal here.
   document.addEventListener('trix-change', markDirty);
 
-  form.addEventListener('submit', function () {
-    dirty = false;
+  form.addEventListener('submit', function (event) {
+    // Saving mid-upload would post the PREVIOUS id — the author would watch the
+    // picture they chose not arrive, with nothing to explain it. Nothing is
+    // sent, so the page stays as unsaved as it was.
+    if (pending > 0) { event.preventDefault(); return; }
     setState('saving');
+    // The browser is not to ask about the save itself. Where nothing was
+    // changed since the answer before, what is sent is what is stored.
+    sent = sent || dirty;
+    dirty = false;
   });
 
   // The browser only honours this when the author has interacted with the
   // page, which is exactly when there is something to lose.
   window.addEventListener('beforeunload', function (event) {
-    if (!dirty) { return; }
+    if (!dirty && pending === 0) { return; }
     event.preventDefault();
     event.returnValue = '';
   });
@@ -105,6 +124,8 @@
 
   var UPLOAD_URL = '/os/app/cms/media';
   var ACCEPTED = ['image/jpeg', 'image/png', 'image/webp'];
+  // As long as content-editor.js gives one: Save waits for it, and must not wait for ever.
+  var UPLOAD_TIMEOUT_MS = 120000;
 
   // Each selection starts its own request, and they do not finish in order.
   // Without a generation the second choice can be overwritten by the first
@@ -118,9 +139,17 @@
   // block bumped the shared number and threw away the first block's successful
   // response. That block then just stayed empty, with no error and no clue.
   //
-  // `coverPending` stays shared on purpose: it guards the SUBMIT, and the
-  // question there is whether ANY upload is still in flight.
-  var coverPending = 0;
+  // `pending` stays shared on purpose: it guards the SUBMIT, and the question
+  // there is whether ANY upload is still in flight, one into the text included
+  // (content-editor.js tells of those).
+  var pending = 0;
+
+  function uploads(by) {
+    pending += by;
+    setState(pending > 0 ? 'saving' : dirty ? 'dirty' : sent ? 'saving' : 'clean');
+    tell();
+  }
+  form.addEventListener('cms:upload', function (event) { uploads(event.detail); });
 
   function bumpGeneration(cover) {
     if (!cover) { return 0; }
@@ -183,10 +212,11 @@
     data.append('_csrf', csrfToken());
 
     var generation = bumpGeneration(cover);
-    coverPending += 1;
-    setState('saving');
+    var limit = new AbortController();
+    var timer = setTimeout(function () { limit.abort(); }, UPLOAD_TIMEOUT_MS);
+    uploads(1);
 
-    fetch(UPLOAD_URL, { method: 'POST', body: data, headers: { 'Accept': 'application/json' } })
+    fetch(UPLOAD_URL, { method: 'POST', body: data, headers: { 'Accept': 'application/json' }, signal: limit.signal })
       .then(function (response) { return response.json().then(function (body) { return { ok: response.ok, body: body }; }); })
       .then(function (result) {
         // Superseded by a later choice, or by the author clearing the field.
@@ -201,12 +231,11 @@
       })
       .catch(function () {
         if (generation !== cover.__coverGeneration) { return; }
-        coverFail(cover, t('image.save_failed', 'Could not save the image.'));
+        coverFail(cover, limit.signal.aborted
+          ? t('upload.too_slow', 'The upload is taking too long. Try again.')
+          : t('image.save_failed', 'Could not save the image.'));
       })
-      .then(function () {
-        coverPending -= 1;
-        if (coverPending <= 0) { coverPending = 0; setState(dirty ? 'dirty' : 'clean'); }
-      });
+      .then(function () { clearTimeout(timer); uploads(-1); });
   });
 
   form.addEventListener('click', function (event) {
@@ -221,14 +250,7 @@
     coverShow(cover, '', '');
   });
 
-  // Saving mid-upload would post the PREVIOUS id — the author would watch the
-  // picture they chose not arrive, with nothing to explain it.
-  form.addEventListener('submit', function (event) {
-    if (coverPending > 0) {
-      event.preventDefault();
-      setState('saving');
-    }
-  });
-
-  setState('clean');
+  // A save the server refused comes back with what was typed, and that is
+  // stored nowhere yet.
+  if (form.hasAttribute('data-unsaved')) { markDirty(); } else { setState('clean'); }
 })();

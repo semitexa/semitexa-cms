@@ -24,4 +24,25 @@ final readonly class ContentDraft
         public ?string $publicUrl = null,
     ) {
     }
+
+    /**
+     * The same record with these values in its fields, by their names: what an
+     * author sent and nobody saved. A field nothing was sent for keeps its own.
+     *
+     * @param array<string, string> $values
+     */
+    public function withValues(array $values): self
+    {
+        return new self($this->ref, $this->title, array_map(
+            static fn (ContentField $field): ContentField => new ContentField(
+                $field->name,
+                $field->label,
+                $values[$field->name] ?? $field->value,
+                $field->kind,
+                $field->required,
+                $field->hint,
+            ),
+            $this->fields,
+        ), $this->publicUrl);
+    }
 }

@@ -38,6 +38,10 @@
     return input ? input.value : '';
   }
 
+  function tell(form, by) {
+    if (form) { form.dispatchEvent(new CustomEvent('cms:upload', { detail: by })); }
+  }
+
   function announce(editor, message) {
     // The editor is inside a dialog with no room for a toast, and a silent
     // refusal reads as a broken editor. The browser's own dialog is ugly and
@@ -111,6 +115,9 @@
       attachment.remove();
     });
 
+    // Save waits for it (content-shell.js): the text posted now would hold no picture.
+    request.addEventListener('loadend', function () { tell(form, -1); });
+    tell(form, 1);
     request.send(data);
   });
 })();

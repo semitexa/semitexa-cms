@@ -41,6 +41,7 @@ final class ContentEditorPage
      *                         in place of «Saved.» rather than beside it:
      *                         one notice line, and the thing worth reading is
      *                         the loss, not the success it happened under.
+     * @param array<string, string> $seo the metadata the author sent, when it was not stored.
      */
     public function render(
         ContentDraft $draft,
@@ -48,6 +49,7 @@ final class ContentEditorPage
         ?string $savedMessage = null,
         ?string $error = null,
         ?string $warning = null,
+        array $seo = [],
     ): string {
         // Editing a page is writing, not filling in a form. So the draft is
         // split by what the author is actually doing: the name of the thing,
@@ -121,7 +123,7 @@ final class ContentEditorPage
         foreach ($rest as $field) {
             $panelFields .= $this->field($field, self::positionOf($draft->fields, $field));
         }
-        $panelFields .= $this->seoSection($draft->ref);
+        $panelFields .= $this->seoSection($draft->ref, $seo);
 
         $properties = CmsText::html('editor.properties', [], 'Properties');
         $panel = '';
@@ -136,9 +138,11 @@ final class ContentEditorPage
                 . $properties . '</button>';
         }
 
-        $lang = CmsText::language();
-        [$head, $strings] = [OsAppHead::html(), CmsText::scriptStrings()];
-        $stateSaved = CmsText::html('editor.state.saved', [], 'Saved');
+        [$lang, $head, $strings] = [CmsText::language(), OsAppHead::html(), CmsText::scriptStrings()];
+        // What was sent and not stored is on this page only: content-shell.js holds it as unsaved from the start.
+        [$unsaved, $state, $stateLabel] = $error === null && $seo === []
+            ? ['', 'clean', CmsText::html('editor.state.saved', [], 'Saved')]
+            : [' data-unsaved', 'dirty', CmsText::html('js.state.dirty', [], 'Unsaved changes')];
         $saveLabel = CmsText::html('editor.save', [], 'Save');
 
         return <<<HTML
@@ -250,12 +254,12 @@ final class ContentEditorPage
 <script src="{$shellJs}" defer{$this->nonceAttr()}></script>
 </head>
 <body>
-  <form class="doc" method="post" action="/os/app/cms/save" data-editor>
+  <form class="doc" method="post" action="/os/app/cms/save" data-editor{$unsaved}>
     <input type="hidden" name="ref" value="{$ref}">
     <input type="hidden" name="_csrf" value="{$token}">
 
     <header class="top">
-      <span class="state" id="state" data-state="clean" aria-live="polite">{$stateSaved}</span>
+      <span class="state" id="state" data-state="{$state}" aria-live="polite">{$stateLabel}</span>
       <span class="top__acts">{$view}{$panelButton}<button class="primary" type="submit">{$saveLabel}</button></span>
     </header>
     {$notice}
@@ -392,26 +396,26 @@ HTML;
      * on every save, and {@see ContentSeo::withAuthored()} reads a non-empty
      * value as a claim — so rendering generated text as a value would make the
      * first unrelated save claim all of it and switch the generator off for
-     * good. Empty means "still the machine's", which is exactly what it is.
-     * Clearing a field you own hands it back, and the placeholder returning is
-     * how you know it worked.
+     * good. Clearing a field you own hands it back, and the placeholder
+     * returning is how you know it worked.
      *
-     * Empty string when the store is not wired: an editor cannot offer to keep
-     * metadata it has nowhere to put.
+     * Empty string when the store is not wired: there is nowhere to keep it.
+     *
+     * @param array<string, string> $sent and not stored: shown as the save would have left it
      */
-    private function seoSection(string $ref): string
+    private function seoSection(string $ref, array $sent): string
     {
-        if (!isset($this->seoStore) || trim($ref) === '') {
-            return '';
-        }
-
         try {
-            $seo = $this->seoStore->get($ref);
+            $seo = isset($this->seoStore) && trim($ref) !== '' ? $this->seoStore->get($ref) : null;
         } catch (\Throwable) {
-            // A console that will not open because the metadata table is not
-            // there yet is worse than a console without the section.
+            // No metadata table yet: a console without the section is better than
+            // none. What was sent has no other copy, so that is still shown.
+            $seo = $sent === [] ? null : new ContentSeo($ref);
+        }
+        if ($seo === null) {
             return '';
         }
+        $seo = $seo->withAuthored($seo->editorSubmission($sent));
 
         $fields = '';
         foreach (ContentSeo::EDITOR_FIELDS as $name) {
@@ -482,17 +486,12 @@ HTML;
             // Pulling the kit in for one field would cost the page its
             // independence to gain a picker the platform already provides.
             // A value the browser's date input cannot represent is rendered as
-            // text instead — and as text with NO `pattern`, for the same reason
-            // this page never puts a real `required` attribute on a drawer
-            // field: constraint validation refuses the submit from a control
-            // the author may not be able to see. A collapsed properties panel
-            // is `display:none`, the browser cannot focus what it is objecting
-            // to, and the save becomes a button that does nothing. The gate is
-            // ContentSaveHandler::malformedDate(), which names the field. `type="date"` refuses «2026-02-31» outright: the
-            // control comes up EMPTY and submits an empty string, so an author
-            // who came to fix a typo in the title would have silently cleared a
-            // stored date they never looked at. Shown as text, the bad value is
-            // visible, survives the round trip, and the save gate reports it.
+            // text: `type="date"` refuses «2026-02-31» outright, comes up EMPTY
+            // and submits an empty string, which would silently clear a stored
+            // date the author never looked at. With NO `pattern`, as no drawer
+            // field has a real `required`: the browser cannot focus a control in
+            // a collapsed panel, and Save would do nothing. The gate is
+            // ContentSaveHandler::malformedDate(), which names the field.
             ContentField::DATE => ContentField::isCalendarDay($field->value)
                 ? '<input type="date" name="' . $name . '" value="' . $value . '"' . $required . '>'
                 : '<input type="text" name="' . $name . '" value="' . $value . '"'
