@@ -70,8 +70,8 @@
     if (pending > 0) { event.preventDefault(); return; }
     setState('saving');
     // The browser is not to ask about the save itself. Where nothing was
-    // changed, what is sent is what is stored.
-    sent = dirty;
+    // changed since the answer before, what is sent is what is stored.
+    sent = sent || dirty;
     dirty = false;
   });
 

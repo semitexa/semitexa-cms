@@ -197,7 +197,7 @@ test.describe('what was typed and not stored', () => {
             const why = at('.cover__err');
             const refused = new Promise((done) => { new MutationObserver(done).observe(why, { childList: true }); });
             const picked = new DataTransfer();
-            at<HTMLButtonElement>('.top__acts button[type="submit"]').click();
+            for (let i = 0; i < 2; i++) at<HTMLButtonElement>('.top__acts button[type="submit"]').click();
             picked.items.add(new File(['x'], 'cover', { type: 'image/png' }));
             at<HTMLInputElement>('.cover__file').files = picked.files;
             at('.cover__file').dispatchEvent(new Event('change', { bubbles: true }));
