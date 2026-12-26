@@ -13,7 +13,9 @@ use Semitexa\Cms\Domain\Model\ContentDraft;
 use Semitexa\Cms\Domain\Model\ContentField;
 use Semitexa\Cms\Domain\Model\ContentSeo;
 use Semitexa\Core\Log\LoggerInterface;
+use Semitexa\Llm\Application\Service\LlmProviderRegistry;
 use Semitexa\Llm\Application\Service\LlmProviderResolver;
+use Semitexa\Llm\Attribute\AsksLlmRoute;
 use Semitexa\Llm\Domain\Contract\LlmProviderInterface;
 use Semitexa\Llm\Domain\Model\LlmRequest;
 use Semitexa\Llm\Domain\Model\LlmResponse;
@@ -21,6 +23,7 @@ use Semitexa\Prompt\Application\Service\PromptRegistry;
 use Semitexa\Prompt\Domain\Contract\PromptRepositoryInterface;
 use Semitexa\Cms\Application\Prompt\SeoWriterPrompt;
 use Semitexa\Prompt\Domain\Model\PromptTemplate;
+use Semitexa\Testing\Traits\BuildsContainerManagedObjects;
 
 /**
  * Nothing a model says reaches a page unchecked. What it is asked for, what
@@ -28,6 +31,8 @@ use Semitexa\Prompt\Domain\Model\PromptTemplate;
  */
 final class SeoWriterTest extends TestCase
 {
+    use BuildsContainerManagedObjects;
+
     private string $lastSystemPrompt = '';
 
     #[Test]
@@ -40,6 +45,77 @@ final class SeoWriterTest extends TestCase
         self::assertStringContainsString('Краєзнавчий музей', $seo->description);
         self::assertStringContainsString('"@type":"Museum"', $seo->jsonLd);
         self::assertSame('hash-1', $seo->sourceHash);
+    }
+
+    /** With a setting (LLM_ROUTE_SEO), or in the window "AI providers" of the OS, which lists the tasks that are declared. */
+    #[Test]
+    public function a_model_can_be_chosen_for_these_texts(): void
+    {
+        $model = new class implements LlmProviderInterface {
+            /** @var \ArrayObject<int, string> what each request was asked of */
+            public \ArrayObject $asked;
+
+            public string $on = 'large';
+
+            public function __construct()
+            {
+                $this->asked = new \ArrayObject();
+            }
+
+            public function withModel(string $model): static
+            {
+                $other = clone $this;
+                $other->on = $model;
+
+                return $other;
+            }
+
+            public function name(): string
+            {
+                return 'played';
+            }
+
+            public function baseUrl(): string
+            {
+                return '';
+            }
+
+            public function model(): string
+            {
+                return $this->on;
+            }
+
+            public function healthCheck(): bool
+            {
+                return true;
+            }
+
+            public function complete(LlmRequest $request): LlmResponse
+            {
+                $this->asked[] = $this->on;
+
+                return new LlmResponse(content: '{"title":"About"}', success: true);
+            }
+        };
+        $settings = ['LLM_BACKEND' => 'played', 'LLM_ROUTE_SEO' => 'played:small'];
+        $before = array_map(static fn (string $name): string|false => getenv($name), array_combine(array_keys($settings), array_keys($settings)));
+        try {
+            foreach ($settings as $name => $value) {
+                putenv("{$name}={$value}");
+            }
+            $this->writer('', resolver: $this->createWithDependencies(LlmProviderResolver::class, ['providers' => LlmProviderRegistry::of(['played' => $model])]))
+                ->write(new ContentSeo(ref: 'page:about'), $this->draft(), 'h');
+        } finally {
+            foreach ($before as $name => $value) {
+                putenv($value === false ? $name : "{$name}={$value}");
+            }
+        }
+
+        self::assertSame(['small'], $model->asked->getArrayCopy());
+        self::assertEquals([new AsksLlmRoute('seo', title: 'Texts for search engines')], array_map(
+            static fn (\ReflectionAttribute $route): object => $route->newInstance(),
+            (new \ReflectionClass(SeoWriter::class))->getAttributes(AsksLlmRoute::class),
+        ));
     }
 
     /**
@@ -291,7 +367,7 @@ final class SeoWriterTest extends TestCase
         );
     }
 
-    private function writer(string $reply, ?\Closure $onCall = null, bool $success = true): SeoWriter
+    private function writer(string $reply, ?\Closure $onCall = null, bool $success = true, ?LlmProviderResolver $resolver = null): SeoWriter
     {
         $test = $this;
         $provider = new class($reply, $success, $onCall, $test) implements LlmProviderInterface {
@@ -335,7 +411,7 @@ final class SeoWriterTest extends TestCase
 
         $writer = new SeoWriter();
         (new \ReflectionProperty(SeoWriter::class, 'providers'))
-            ->setValue($writer, (new LlmProviderResolver())->withProvider($provider));
+            ->setValue($writer, $resolver ?? (new LlmProviderResolver())->withProvider($provider));
         (new \ReflectionProperty(SeoWriter::class, 'prompts'))->setValue($writer, $this->catalog());
         $this->log = new class implements LoggerInterface {
             /** @var list<array{string, array<string, mixed>}> */
