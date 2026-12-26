@@ -29,12 +29,26 @@ final readonly class ContentMarks
         foreach ($draft->fields as $field) {
             $values[$field->name] = $field->value;
         }
+
+        return self::made($values)->with(self::ofMetadata($seo));
+    }
+
+    /** Of the metadata alone. Where it could not be read, of nothing. */
+    public static function ofMetadata(?ContentSeo $seo): self
+    {
+        $values = [];
         if ($seo !== null) {
             foreach (ContentSeo::EDITOR_FIELDS as $name) {
                 $values["seo[{$name}]"] = $seo->typed($name);
             }
         }
 
+        return self::made($values);
+    }
+
+    /** @param array<array-key, string> $values */
+    private static function made(array $values): self
+    {
         return new self(array_map(
             static fn (string $value): string => substr(hash('sha256', trim(str_replace(["\r\n", "\r"], "\n", $value))), 0, 16),
             $values,

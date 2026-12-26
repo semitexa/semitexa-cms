@@ -191,11 +191,11 @@ final class ContentSaveHandler implements TypedHandlerInterface
         // Stored by a module that then keeps it under another ref, it is what was stored.
         $draft = ($contentSaved ? $editor->load($ref) : null) ?? $before->withValues($values);
 
-        // What the next save is compared with. Of metadata that was not stored that is what the page knew before.
+        // What the next save is compared with. Of the metadata the page itself says which it shows.
         [$shown, $own] = [$payload->shown(), ''];
         if ($contentSaved) {
             $knew = ContentMarks::read($payload->over());
-            $shown = ContentMarks::of($draft, $seo === [] ? $this->metadata($draft->ref) : null)->with($knew)->toString();
+            $shown = ContentMarks::of($draft, null)->with($knew)->toString();
             $own = ContentMarks::of($before->withValues(self::asWritten($values, $draft)), $seo === [] ? $mySeo : null)->with($knew)->toString();
         }
 
@@ -213,20 +213,20 @@ final class ContentSaveHandler implements TypedHandlerInterface
     }
 
     /**
-     * What was sent, as the record has it where that is only the module's own way to write the same: other spaces,
-     * letters or attributes. Taken for a text from another page, it would have the author asked about their own words.
-     * Where a link leads and what a picture shows is no way to write.
+     * What was sent, as the record has it where that is only the module's own way to write the same: its spaces, and
+     * what a cleaning adds to a tag. Taken for a text from another page, it would have the author asked about their own
+     * words. Nothing else is forgiven: one question too many costs less than a change that nobody hears of.
      *
      * @param array<string, string> $values
      * @return array<string, string>
      */
     private static function asWritten(array $values, ContentDraft $stored): array
     {
-        $bare = static fn (string $value): string => mb_strtolower((string) preg_replace('/\s+/u', '', (string) preg_replace_callback(
-            '/<(\/?\w+)([^>]*)>/u',
-            static fn (array $tag): string => '<' . $tag[1] . (preg_match('/\s(?:href|src)="[^"]*"/u', $tag[2], $to) === 1 ? $to[0] : '') . '>',
+        $bare = static fn (string $value): string => trim(preg_replace(['/>\s+</u', '/\s+/u'], ['><', ' '], preg_replace_callback(
+            '/<\w[^>]*>/u',
+            static fn (array $tag): string => (string) preg_replace('/\s(?:rel|target|loading|decoding)="[^"]*"|\s*\/(?=>$)/u', '', $tag[0]),
             $value,
-        )));
+        ) ?? $value) ?? $value);
         foreach ($stored->fields as $field) {
             if (isset($values[$field->name]) && $bare($values[$field->name]) === $bare($field->value)) {
                 $values[$field->name] = $field->value;

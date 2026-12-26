@@ -11,6 +11,7 @@ use PHPUnit\Framework\TestCase;
 use Semitexa\Cms\Application\Handler\PayloadHandler\ContentSaveHandler;
 use Semitexa\Cms\Application\Payload\Request\ContentSavePayload;
 use Semitexa\Cms\Application\Service\ContentAnswerPage;
+use Semitexa\Cms\Application\Service\ContentBlockCodec;
 use Semitexa\Cms\Application\Service\ContentEditorPage;
 use Semitexa\Cms\Application\Service\ContentHtmlSanitizer;
 use Semitexa\Cms\Application\Service\ContentSurfaceRegistry;
@@ -18,6 +19,7 @@ use Semitexa\Cms\Application\Service\SeoDrain;
 use Semitexa\Cms\Application\Service\SeoStore;
 use Semitexa\Cms\Attribute\AsContentEditor;
 use Semitexa\Cms\Domain\Contract\ContentEditorInterface;
+use Semitexa\Cms\Domain\Model\ContentBlock;
 use Semitexa\Cms\Domain\Model\ContentDraft;
 use Semitexa\Cms\Domain\Model\ContentField;
 use Semitexa\Core\Discovery\ClassDiscovery;
@@ -100,6 +102,7 @@ final class ARefusedSaveKeepsTheTextTest extends TestCase
         StoredArticle::$refuses = null;
         StoredArticle::$moves = false;
         StoredArticle::$meanwhile = null;
+        StoredArticle::$body = ContentField::HTML;
     }
 
     protected function tearDown(): void
@@ -146,7 +149,8 @@ final class ARefusedSaveKeepsTheTextTest extends TestCase
     {
         $record = (new StoredArticle())->load('stored:article');
         self::assertNotNull($record);
-        self::assertSame(1, preg_match('/<input type="hidden" name="_shown" value="([^"]+)">/', $this->page()->render($record, 'token'), $m));
+        self::assertSame(1, preg_match('/<input type="hidden" name="_shown" value="([^"]+)"( data-own="[^"]*")?>/', $this->page()->render($record, 'token'), $m));
+        $this->own = $m[2] ?? '';
 
         return html_entity_decode($m[1], ENT_QUOTES);
     }
@@ -543,6 +547,8 @@ final class ARefusedSaveKeepsTheTextTest extends TestCase
 
         self::assertSame(['Saved.', 'My title', '<div>Theirs</div>'], [$page['notice'], $page['title'], $page['body']]);
         [$there, $own] = [(array) json_decode($this->shown, true), (array) json_decode($this->own, true)];
+        ksort($there);
+        ksort($own);
         self::assertSame(array_keys($there), array_keys($own));
         self::assertSame(['body'], array_keys(array_diff_assoc($own, $there)), 'the title is this page\'s, though the module writes it in its own way');
 
@@ -559,12 +565,17 @@ final class ARefusedSaveKeepsTheTextTest extends TestCase
      * @param non-empty-string $notice
      */
     #[Test]
-    #[TestWith(['<div class="text" data-x>One<br />TWO <a title="A &gt; b" href="/mine" rel="nofollow">link</a> <img alt="" src="/os/app/cms/media/mine" width="9" /></div>', 'Saved.'])]
-    #[TestWith(['<div>One<br>two <a href="/mine">link</a><img src="/os/app/cms/media/mine"><img src="/os/app/cms/media/theirs"></div>', self::CHANGED])]
-    #[TestWith(['<div>One<br>two <a href="/mine">link</a><img src="/os/app/cms/media/theirs"></div>', self::CHANGED])]
-    #[TestWith(['<div>One<br>two <a href="/theirs">link</a><img src="/os/app/cms/media/mine"></div>', self::CHANGED])]
-    #[TestWith(['<div>One<br>two, theirs <a href="/mine">link</a><img src="/os/app/cms/media/mine"></div>', self::CHANGED])]
-    #[TestWith(['<h1>One<br>two <a href="/mine">link</a><img src="/os/app/cms/media/mine"></h1>', self::CHANGED])]
+    #[TestWith(["<div>One<br>two  <a href=\"/mine\" rel=\"nofollow\" target=\"_blank\">link</a>\n <img src=\"/os/app/cms/media/mine\" loading=\"lazy\" decoding=\"async\"></div>\n", 'Saved.'])]
+    #[TestWith(['<div>One<br />two <a href="/mine">link</a><img src="/os/app/cms/media/mine" /><img src="/os/app/cms/media/theirs" /></div>', self::CHANGED])]
+    #[TestWith(['<div>One<br />two <a href="/mine">link</a><img src="/os/app/cms/media/theirs" /></div>', self::CHANGED])]
+    #[TestWith(['<div>One<br />two <a href="/mine">link</a><img src="/os/app/cms/media/mine" alt="Theirs" /></div>', self::CHANGED])]
+    #[TestWith(['<div>One<br />two <a href="/theirs">link</a><img src="/os/app/cms/media/mine" /></div>', self::CHANGED])]
+    #[TestWith(['<div>One<br />two <a href="/Mine">link</a><img src="/os/app/cms/media/mine" /></div>', self::CHANGED])]
+    #[TestWith(['<div>One<br />two, theirs <a href="/mine">link</a><img src="/os/app/cms/media/mine" /></div>', self::CHANGED])]
+    #[TestWith(['<div>One<br />TWO <a href="/mine">link</a><img src="/os/app/cms/media/mine" /></div>', self::CHANGED])]
+    #[TestWith(['<div>One<br />two<a href="/mine">link</a><img src="/os/app/cms/media/mine" /></div>', self::CHANGED])]
+    #[TestWith(['<div>One rel="me"<br />two <a href="/mine">link</a><img src="/os/app/cms/media/mine" /></div>', self::CHANGED])]
+    #[TestWith(['<h1>One<br />two <a href="/mine">link</a><img src="/os/app/cms/media/mine" /></h1>', self::CHANGED])]
     public function what_the_module_writes_in_its_own_way_is_no_change_from_elsewhere(string $written, string $notice): void
     {
         $this->shown = $this->opened();
@@ -573,6 +584,41 @@ final class ARefusedSaveKeepsTheTextTest extends TestCase
         StoredArticle::$meanwhile = null;
 
         self::assertStringStartsWith($notice, $this->saving('My  title x', '<div>One<br>two, and three</div>', shown: $this->own)['notice']);
+    }
+
+    /** A document of blocks is text with escaped quotes. Where a link in it leads is as much of it as in any other. */
+    #[Test]
+    public function another_link_in_a_block_is_a_change_from_elsewhere(): void
+    {
+        $blocks = static fn (string $to): string => (new ContentBlockCodec())->encode([ContentBlock::text('<div><a href="' . $to . '">link</a></div>')]);
+        StoredArticle::$body = ContentField::BLOCKS;
+        StoredArticle::$values['body'] = $blocks('/old');
+        $this->shown = $this->opened();
+        StoredArticle::$meanwhile = static function () use ($blocks): void { StoredArticle::$values['body'] = $blocks('/theirs'); };
+        $this->saving('My title', $blocks('/mine'), shown: $this->shown);
+        StoredArticle::$meanwhile = null;
+
+        self::assertStringContainsString('(Text)', $this->saving('My title', $blocks('/mine-again'), shown: $this->own)['notice']);
+        self::assertSame($blocks('/theirs'), StoredArticle::$values['body']);
+    }
+
+    /**
+     * The page reads the metadata it shows itself. What it could show, when nothing else in the save could be read, is
+     * what its author has seen: a change of that is news to them.
+     */
+    #[Test]
+    public function metadata_first_seen_with_an_answer_is_known_from_then_on(): void
+    {
+        $this->orm->getAdapter()->execute('ALTER TABLE cms_content_seo RENAME TO away');
+        $this->shown = $this->opened();
+        self::assertSame(['title', 'body', 'day'], array_keys((array) json_decode($this->shown, true)), 'its boxes are not on the page');
+        $this->orm->getAdapter()->execute('ALTER TABLE away RENAME TO cms_content_seo');
+        $refused = $this->saving('', '<div>New text</div>', shown: $this->shown);
+        self::assertSame(['Fill in the field “Title”.', 'A title a machine wrote: '], [$refused['notice'], $refused['search']]);
+
+        $this->seo->saveAuthored('stored:article', 'stored', ['description' => 'Theirs']);
+        self::assertStringContainsString('(Description in search results)', $this->saving('New title', '<div>New text</div>', description: '', shown: $this->shown)['notice']);
+        self::assertSame('Theirs', $this->seo->get('stored:article')->description);
     }
 
     /** Metadata that was not stored is this page's alone. What another page has stored of it since is still news, to either. */
@@ -680,6 +726,9 @@ final class StoredArticle implements ContentEditorInterface
     /** What somebody else does as soon as a save is stored. */
     public static ?\Closure $meanwhile = null;
 
+    /** The kind its text is of. */
+    public static string $body = ContentField::HTML;
+
     private bool $moved = false;
 
     public function editorId(): string
@@ -695,7 +744,7 @@ final class StoredArticle implements ContentEditorInterface
 
         return new ContentDraft($ref, self::$values['title'], [
             ContentField::line('title', 'Title', self::$values['title'], true),
-            ContentField::html('body', 'Text', self::$values['body'], true),
+            self::$body === ContentField::BLOCKS ? ContentField::blocks('body', 'Text', self::$values['body'], true) : ContentField::html('body', 'Text', self::$values['body'], true),
             ContentField::date('day', 'Day', self::$values['day']),
         ]);
     }

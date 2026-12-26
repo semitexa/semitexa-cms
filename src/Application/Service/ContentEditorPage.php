@@ -133,7 +133,10 @@ final class ContentEditorPage
         // none. What was sent has no other copy, so that is still shown.
         $kept = isset($this->seoStore) && trim($draft->ref) !== '' ? $this->seoStore->tryGet($draft->ref) : null;
         $panelFields .= $this->seoSection($kept ?? ($seo === [] ? null : new ContentSeo($draft->ref)), $seo);
-        $shown = $this->escape($shown ?? ContentMarks::of($draft, $kept)->toString()) . ($own === '' ? '' : '" data-own="' . $this->escape($own));
+        // Of the metadata, what is shown here: as it is kept, or what was sent, of which the page knows what it knew before.
+        $marks = $shown === null ? ContentMarks::of($draft, null) : ContentMarks::read($shown);
+        $marks = $seo === [] ? ContentMarks::ofMetadata($kept)->with($marks) : $marks;
+        $shown = $this->escape($marks->toString()) . ($own === '' ? '' : '" data-own="' . $this->escape($own));
 
         $properties = CmsText::html('editor.properties', [], 'Properties');
         $panel = '';
