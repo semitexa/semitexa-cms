@@ -8,12 +8,15 @@ use Semitexa\Cms\Application\Payload\Request\ContentSavePayload;
 use Semitexa\Cms\Application\Service\ContentAnswerPage;
 use Semitexa\Cms\Application\Service\ContentEditorPage;
 use Semitexa\Cms\Application\Service\ContentHtmlSanitizer;
+use Semitexa\Cms\Application\Service\ContentMeanwhile;
 use Semitexa\Cms\Application\Service\ContentSurfaceRegistry;
 use Semitexa\Cms\Application\Service\SeoDrain;
 use Semitexa\Cms\Application\Service\SeoStore;
 use Semitexa\Cms\Application\Service\TranslationQueue;
 use Semitexa\Cms\Domain\Model\ContentDraft;
 use Semitexa\Cms\Domain\Model\ContentField;
+use Semitexa\Cms\Domain\Model\ContentMarks;
+use Semitexa\Cms\Domain\Model\ContentSeo;
 use Semitexa\Core\Attribute\AsPayloadHandler;
 use Semitexa\Core\Attribute\InjectAsMutable;
 use Semitexa\Core\Attribute\InjectAsReadonly;
@@ -108,6 +111,7 @@ final class ContentSaveHandler implements TypedHandlerInterface
         // exist.
         $contentSaved = false;
         $values = $submitted;
+        $meanwhile = null;
 
         try {
             if ($error === null) {
@@ -123,6 +127,11 @@ final class ContentSaveHandler implements TypedHandlerInterface
                 // input let a required field reach the record empty, under
                 // «Saved.»
                 $error = self::missingRequired($before, $clean->values);
+            }
+
+            if ($error === null && isset($clean)) {
+                $meanwhile = $this->savedMeanwhile($payload, $before, $before->withValues($clean->values));
+                $error = $meanwhile?->said();
             }
 
             if ($error === null && isset($clean)) {
@@ -177,7 +186,32 @@ final class ContentSaveHandler implements TypedHandlerInterface
             $error,
             $warning,
             $seo,
+            $contentSaved ? ContentMarks::of($draft, $this->metadata($draft->ref))->with(ContentMarks::read($payload->shown()))->toString() : $payload->shown(),
+            $meanwhile?->choice($this->sanitizer) ?? '',
         ));
+    }
+
+    /**
+     * What somebody else saved since this page was made, where this save would take it back. The check and
+     * the write are two steps, on a store only the module knows: two saves in the same instant both pass.
+     */
+    private function savedMeanwhile(ContentSavePayload $payload, ContentDraft $record, ContentDraft $mine): ?ContentMeanwhile
+    {
+        // Where the metadata cannot be read the text still goes: whether they do is found out in saveSeo().
+        $seo = $this->metadata($record->ref);
+
+        return ContentMeanwhile::between(
+            ContentMarks::read($payload->over()),
+            $record,
+            $seo,
+            $mine,
+            $seo?->withAuthored($seo->editorSubmission($payload->submittedSeo())),
+        );
+    }
+
+    private function metadata(string $ref): ?ContentSeo
+    {
+        return isset($this->seo) ? $this->seo->tryGet($ref) : null;
     }
 
     /**

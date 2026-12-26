@@ -6,6 +6,7 @@ namespace Semitexa\Cms\Application\Service;
 
 use Semitexa\Cms\Domain\Model\ContentDraft;
 use Semitexa\Cms\Domain\Model\ContentField;
+use Semitexa\Cms\Domain\Model\ContentMarks;
 use Semitexa\Cms\Domain\Model\ContentSeo;
 use Semitexa\Core\Attribute\AsService;
 use Semitexa\Core\Attribute\InjectAsReadonly;
@@ -42,6 +43,8 @@ final class ContentEditorPage
      *                         one notice line, and the thing worth reading is
      *                         the loss, not the success it happened under.
      * @param array<string, string> $seo the metadata the author sent, when it was not stored.
+     * @param ?string $shown what the text here is made of (ContentMarks), as a save knows it: null when a page is opened.
+     * @param string $choice markup after the error: what the author can do about it.
      */
     public function render(
         ContentDraft $draft,
@@ -50,6 +53,8 @@ final class ContentEditorPage
         ?string $error = null,
         ?string $warning = null,
         array $seo = [],
+        ?string $shown = null,
+        string $choice = '',
     ): string {
         // Editing a page is writing, not filling in a form. So the draft is
         // split by what the author is actually doing: the name of the thing,
@@ -72,16 +77,15 @@ final class ContentEditorPage
         $ref = $this->escape($draft->ref);
         $token = $this->escape($csrfToken);
 
-        $notice = '';
-        if ($error !== null) {
-            $notice = '<p class="notice notice--bad" role="alert">' . $this->escape($error) . '</p>';
-        } elseif ($warning !== null) {
-            // role="alert" like the error, not like the success: this one has
-            // to reach an author who is already reaching for the close button.
-            $notice = '<p class="notice notice--warn" role="alert">' . $this->escape($warning) . '</p>';
-        } elseif ($savedMessage !== null) {
-            $notice = '<p class="notice notice--ok">' . $this->escape($savedMessage) . '</p>';
-        }
+        // A warning is an alert like the error, not like the success: it has
+        // to reach an author who is already reaching for the close button.
+        [$kind, $said] = match (true) {
+            $error !== null => ['bad" role="alert', $error],
+            $warning !== null => ['warn" role="alert', $warning],
+            default => ['ok', $savedMessage],
+        };
+        $tag = $choice === '' ? 'p' : 'div'; // a paragraph ends where a list begins
+        $notice = $said === null ? '' : "<{$tag} class=\"notice notice--{$kind}\">" . $this->escape($said) . $choice . "</{$tag}>";
 
         $view = $draft->publicUrl === null || $draft->publicUrl === ''
             ? ''
@@ -123,7 +127,11 @@ final class ContentEditorPage
         foreach ($rest as $field) {
             $panelFields .= $this->field($field, self::positionOf($draft->fields, $field));
         }
-        $panelFields .= $this->seoSection($draft->ref, $seo);
+        // No metadata table yet: a console without the section is better than
+        // none. What was sent has no other copy, so that is still shown.
+        $kept = isset($this->seoStore) && trim($draft->ref) !== '' ? $this->seoStore->tryGet($draft->ref) : null;
+        $panelFields .= $this->seoSection($kept ?? ($seo === [] ? null : new ContentSeo($draft->ref)), $seo);
+        $shown = $this->escape($shown ?? ContentMarks::of($draft, $kept)->toString());
 
         $properties = CmsText::html('editor.properties', [], 'Properties');
         $panel = '';
@@ -138,7 +146,7 @@ final class ContentEditorPage
                 . $properties . '</button>';
         }
 
-        [$lang, $head, $strings] = [CmsText::language(), OsAppHead::html(), CmsText::scriptStrings()];
+        [$lang, $head, $strings, $choiceStyle] = [CmsText::language(), OsAppHead::html(), CmsText::scriptStrings(), ContentMeanwhile::STYLE];
         // What was sent and not stored is on this page only: content-shell.js holds it as unsaved from the start.
         [$unsaved, $state, $stateLabel] = $error === null && $seo === []
             ? ['', 'clean', CmsText::html('editor.state.saved', [], 'Saved')]
@@ -178,6 +186,7 @@ final class ContentEditorPage
   .notice--ok{color:var(--ok);background:color-mix(in srgb,var(--ok) 10%,transparent)}
   .notice--bad{color:var(--danger);background:color-mix(in srgb,var(--danger) 10%,transparent)}
   .notice--warn{color:var(--warn);background:color-mix(in srgb,var(--warn) 12%,transparent)}
+  {$choiceStyle}
 
   /* --- metadata: what the page says about itself, and who said it --- */
   .seo{margin-top:18px;padding-top:14px;border-top:1px solid rgba(var(--line-rgb),.16)}
@@ -257,6 +266,7 @@ final class ContentEditorPage
   <form class="doc" method="post" action="/os/app/cms/save" data-editor{$unsaved}>
     <input type="hidden" name="ref" value="{$ref}">
     <input type="hidden" name="_csrf" value="{$token}">
+    <input type="hidden" name="_shown" value="{$shown}">
 
     <header class="top">
       <span class="state" id="state" data-state="{$state}" aria-live="polite">{$stateLabel}</span>
@@ -350,14 +360,6 @@ HTML;
     }
 
     /**
-     * The list behind a collection.
-     *
-     * A row is a link to its own editor and nothing else — no inline editing,
-     * no bulk actions. A grid whose rows are half-editable is a grid where it
-     * is never clear which half you are in.
-     */
-
-    /**
      * One field of the properties panel.
      *
      * `required` is announced but not enforced here, for the same reason
@@ -403,15 +405,8 @@ HTML;
      *
      * @param array<string, string> $sent and not stored: shown as the save would have left it
      */
-    private function seoSection(string $ref, array $sent): string
+    private function seoSection(?ContentSeo $seo, array $sent): string
     {
-        try {
-            $seo = isset($this->seoStore) && trim($ref) !== '' ? $this->seoStore->get($ref) : null;
-        } catch (\Throwable) {
-            // No metadata table yet: a console without the section is better than
-            // none. What was sent has no other copy, so that is still shown.
-            $seo = $sent === [] ? null : new ContentSeo($ref);
-        }
         if ($seo === null) {
             return '';
         }
@@ -447,10 +442,7 @@ HTML;
             default => '<span class="tag tag--none">' . CmsText::html('seo.tag.none', [], 'not generated yet') . '</span>',
         };
 
-        // A generated value is a placeholder, never a value — see seoSection().
-        // A field nothing generates (an address, an indexing rule) has no
-        // second provenance to confuse and carries its value plainly.
-        $shown = $authored || !$generatable ? $value : '';
+        $shown = $seo->typed($name); // and what is generated is a placeholder: see seoSection()
         $placeholder = !$authored && $generatable && $value !== ''
             ? ' placeholder="' . $this->escape($value) . '"'
             : '';

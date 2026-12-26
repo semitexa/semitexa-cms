@@ -27,6 +27,12 @@ use Semitexa\Os\Domain\Contract\OsContentSurfaceInterface;
 )]
 final class ContentSavePayload implements ValidatablePayloadInterface, OsContentSurfaceInterface
 {
+    /** The field of the page that says what the record held when the page was made: ContentMarks. */
+    public const string SHOWN = '_shown';
+
+    /** The button that saves over what somebody else has saved since: the marks of what its author was told of. */
+    public const string OVER = '_over';
+
     private string $ref = '';
 
     /**
@@ -56,7 +62,7 @@ final class ContentSavePayload implements ValidatablePayloadInterface, OsContent
         $values = [];
 
         foreach ($this->httpRequest->post ?? [] as $key => $value) {
-            if (is_string($key) && is_scalar($value) && !in_array($key, ['ref', '_csrf', 'csrf_token', 'seo'], true)) {
+            if (is_string($key) && is_scalar($value) && !in_array($key, ['ref', '_csrf', 'csrf_token', 'seo', self::SHOWN, self::OVER], true)) {
                 $values[$key] = (string) $value;
             }
         }
@@ -93,6 +99,25 @@ final class ContentSavePayload implements ValidatablePayloadInterface, OsContent
         }
 
         return $values;
+    }
+
+    /** What the text was made of, as the page sent it back; empty when it said nothing. */
+    public function shown(): string
+    {
+        return $this->marks(self::SHOWN);
+    }
+
+    /** What this save may go over: that, or what the button that was pressed names. */
+    public function over(): string
+    {
+        return $this->marks(self::OVER) ?: $this->shown();
+    }
+
+    private function marks(string $field): string
+    {
+        $marks = $this->httpRequest->post[$field] ?? null;
+
+        return is_string($marks) ? $marks : '';
     }
 
     /** @return array<string, list<string>> */

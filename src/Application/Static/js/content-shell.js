@@ -27,7 +27,7 @@
   var dirty = false;  // changed since it was sent last
   var going = false;  // a save is on its way
   var sent = false;   // and what it took along is stored nowhere yet
-  var wanted = false; // Save was pressed while it had to wait
+  var wanted = null;  // the button that was pressed for a save while it had to wait, or true: an older browser does not say which
   var picking = false; // a file is being chosen, for a field that is on the page now
 
   // --- is my work safe? ---------------------------------------------------
@@ -104,23 +104,26 @@
 
   form.addEventListener('submit', function (event) {
     event.preventDefault();
-    if (busy()) { wanted = true; show(); return; }
-    save();
+    if (busy()) { wanted = event.submitter || true; show(); return; }
+    save(event.submitter);
   });
 
   /** Something that Save had to wait for has come. Pressed again, it waits for the rest. */
   function goOn() {
-    var goes = wanted && dirty;
-    wanted = wanted && busy();
+    var goes = dirty && wanted;
+    wanted = busy() ? wanted : null;
     show();
-    if (goes) { pressSave(); }
+    // What a notice offered went with it, when an answer has come since.
+    if (goes && goes.isConnected) { goes.click(); } else if (goes) { pressSave(); }
   }
 
-  function save() {
+  /** `by` is Save, or the button of a notice: that one is for this save alone, and has the last word as in a posted form. */
+  function save(by) {
     var fields = new URLSearchParams();
     // The lines end as a posted form ends them.
     new FormData(form).forEach(function (value, name) { fields.append(name, value.replace(/\r\n|\r|\n/g, '\r\n')); });
     fields.set('_csrf', csrfToken());
+    if (by && by.name) { fields.set(by.name, by.value); }
     var limit = new AbortController();
     setTimeout(function () { limit.abort(); }, SAVE_TIMEOUT_MS);
     going = true;
@@ -142,6 +145,7 @@
         // Only the editor's whole page with a word about the save is an answer to it.
         if (theirs && !(theirs.querySelector('.notice') && theirs.querySelector('.body'))) { theirs = null; }
         going = false;
+        if (theirs) { basedOn(theirs.querySelector('input[name="_shown"]')); }
         say(theirs ? theirs.querySelector('.notice') : notice(whyNot(answer.status)));
         if (theirs && !theirs.hasAttribute('data-unsaved')) {
           sent = false;
@@ -149,10 +153,16 @@
         } else {
           // Refused, or as unsaved as it was. And the author reads why before it goes again.
           dirty = dirty || sent || theirs !== null;
-          wanted = false;
+          wanted = null;
         }
         goOn();
       });
+  }
+
+  /** What the record held when the text here was made of it: the server puts this text over nothing newer. An answer that does not say is of a server that does not ask. */
+  function basedOn(says) {
+    var shown = form.querySelector('input[name="_shown"]');
+    if (shown) { shown.value = says ? says.value : ''; }
   }
 
   function whyNot(status) {
@@ -297,7 +307,7 @@
   // author is told, and decides.
   function uploads(by, failed) {
     pending += by;
-    if (failed) { wanted = false; }
+    if (failed) { wanted = null; }
     goOn();
   }
   form.addEventListener('cms:upload', function (event) { uploads(event.detail.by, event.detail.failed); });

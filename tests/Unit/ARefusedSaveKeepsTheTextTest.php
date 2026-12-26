@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Semitexa\Cms\Tests\Unit;
 
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
@@ -39,6 +40,9 @@ use Semitexa\Weave\Domain\Model\Node;
  * drawn from the record whatever had happened, so one empty field, a text over
  * the limit, or a store that failed for a moment ("Try again.") put the old text
  * over the new one, and the bar above it said "Saved".
+ *
+ * Nor is a save that worked a reason to lose what somebody else wrote: a page opened before theirs posts
+ * its old fields too, and used to put them over the new ones, under the same "Saved".
  */
 final class ARefusedSaveKeepsTheTextTest extends TestCase
 {
@@ -50,6 +54,14 @@ final class ARefusedSaveKeepsTheTextTest extends TestCase
     private OrmManager $orm;
 
     private SeoStore $seo;
+
+    /** What the page of the last answer says its text was made of, and what its button names. */
+    private string $shown = '';
+
+    private string $over = '';
+
+    private const BUTTON = 'The button replaces what is there now with what is on your page, even in a field you did not change. '
+        . 'To keep both, first copy what you need into this page.Replace with mine';
 
     protected function setUp(): void
     {
@@ -91,15 +103,17 @@ final class ARefusedSaveKeepsTheTextTest extends TestCase
     }
 
     /** @return array{state: string, unsaved: bool, title: string, body: string, day: string, search: string, notice: string} what the page says */
-    private function saving(string $title, string $body, string $day = '2026-12-25', ?string $description = null): array
+    private function saving(string $title, string $body, string $day = '2026-12-25', ?string $description = null, ?string $shown = null, string $over = ''): array
     {
-        $answer = $this->answer('stored:article', $title, $body, $day, $description);
+        $answer = $this->answer('stored:article', $title, $body, $day, $description, $shown, $over);
         self::assertSame(200, $answer->getStatusCode());
         $shown = new \DOMDocument();
         self::assertTrue(@$shown->loadHTML('<?xml encoding="UTF-8">' . $answer->getContent()));
         $find = new \DOMXPath($shown);
         $value = static fn (string $path): string => (string) $find->evaluate("string({$path})");
         self::assertSame(1, $find->query('//input[@name="title"]')->length, 'an empty title too has a field to fill in');
+        $this->shown = $value('//form/input[@name="_shown"]/@value');
+        $this->over = $value('//form/div[contains(@class, "notice")]/button[@type="submit" and @name="_over"]/@value');
 
         return [
             'state' => $value('//span[@id="state"]/@data-state') . ': ' . $value('//span[@id="state"]'),
@@ -108,14 +122,30 @@ final class ARefusedSaveKeepsTheTextTest extends TestCase
             'body' => $value('//input[@name="body"]/@value'),
             'day' => $value('//input[@name="day"]/@value'),
             'search' => $value('//input[@name="seo[title]"]/@placeholder') . ': ' . $value('//textarea[@name="seo[description]"]'),
-            'notice' => $value('//p[contains(@class, "notice")]'),
+            'notice' => $value('//form/*[contains(@class, "notice")]'),
         ];
     }
 
-    private function answer(string $ref, string $title, string $body, string $day = '2026-12-25', ?string $description = null): ResourceResponse
+    private function page(): ContentEditorPage
     {
         $page = new ContentEditorPage();
         (new \ReflectionProperty($page, 'seoStore'))->setValue($page, $this->seo);
+
+        return $page;
+    }
+
+    /** What a page somebody opens now says it was made of. */
+    private function opened(): string
+    {
+        $record = (new StoredArticle())->load('stored:article');
+        self::assertNotNull($record);
+        self::assertSame(1, preg_match('/<input type="hidden" name="_shown" value="([^"]+)">/', $this->page()->render($record, 'token'), $m));
+
+        return html_entity_decode($m[1], ENT_QUOTES);
+    }
+
+    private function answer(string $ref, string $title, string $body, string $day = '2026-12-25', ?string $description = null, ?string $shown = null, string $over = ''): ResourceResponse
+    {
         $graph = $this->createStub(GraphStoreInterface::class);
         // The site's map names the editor of a record that is gone.
         $graph->method('nodeByRef')->willReturnCallback(static fn (string $ref): ?Node => $ref === 'stored:gone' ? new Node('n1', NodeKind::Page, 'Gone', ['editor' => 'stored'], ref: $ref) : null);
@@ -123,7 +153,7 @@ final class ARefusedSaveKeepsTheTextTest extends TestCase
         foreach ([
             'graph' => $graph,
             'surfaces' => new ContentSurfaceRegistry(),
-            'page' => $page,
+            'page' => $this->page(),
             'answers' => new ContentAnswerPage(),
             'sanitizer' => new ContentHtmlSanitizer(),
             'seo' => $this->seo,
@@ -135,7 +165,9 @@ final class ARefusedSaveKeepsTheTextTest extends TestCase
         $payload->setRef($ref);
         $payload->setHttpRequest(new Request('POST', '/os/app/cms/save', [], [], [
             'title' => $title, 'body' => $body, 'day' => $day,
-        ] + ($description === null ? [] : ['seo' => ['title' => '', 'description' => $description]]), [], []));
+        ] + ($description === null ? [] : ['seo' => ['title' => '', 'description' => $description]])
+          + ($shown === null ? [] : [ContentSavePayload::SHOWN => $shown])
+          + ($over === '' ? [] : [ContentSavePayload::OVER => $over]), [], []));
 
         return $handler->handle($payload, new ResourceResponse());
     }
@@ -285,6 +317,204 @@ final class ARefusedSaveKeepsTheTextTest extends TestCase
             'The text was saved, but its automatic translation or search metadata was not queued. Save again.',
         ], [$page['unsaved'], $page['search'], $page['notice']]);
         self::assertSame('For the search', $this->seo->get('stored:article')->description);
+    }
+
+    #[Test]
+    public function a_save_from_an_older_page_takes_nothing_back(): void
+    {
+        $mine = $this->opened();
+        self::assertSame('Saved.', $this->saving('Old title', '<div>Theirs, <strong>newer</strong></div>', '2026-12-01', shown: $mine)['notice']);
+
+        $page = $this->saving('My title', '<div>Mine</div>', '2026-12-01', 'For the search', $mine);
+
+        self::assertSame([
+            'state' => 'dirty: Unsaved changes',
+            'unsaved' => true,
+            'title' => 'My title',
+            'body' => '<div>Mine</div>',
+            'day' => '2026-12-01',
+            'search' => 'A title a machine wrote: For the search',
+            'notice' => 'Not saved: the record has changed since you opened this page (Text). What you typed is still here.'
+                . 'Show what is there nowTextTheirs, newer' . self::BUTTON,
+        ], $page);
+        self::assertSame(['Old title', '<div>Theirs, <strong>newer</strong></div>', '2026-12-01'], self::stored());
+        self::assertSame('', $this->seo->get('stored:article')->description, 'nor what is said of it for the search');
+        self::assertSame($mine, $this->shown, 'Save pressed once more says the same, and is refused the same');
+    }
+
+    #[Test]
+    public function the_author_may_put_theirs_in_its_place_and_is_asked_again_when_it_changed_once_more(): void
+    {
+        $mine = $this->opened();
+        $this->saving('Old title', '<div>Theirs</div>', '2026-12-01');
+        $this->saving('My title', '<div>Mine</div>', '2026-12-01', shown: $mine);
+        $told = $this->over;
+        $this->saving('A third title', '<div>Theirs</div>', '2026-12-01');
+
+        $page = $this->saving('My title', '<div>Mine</div>', '2026-12-01', shown: $mine, over: $told);
+        self::assertSame(
+            'Not saved: the record has changed since you opened this page (Title). What you typed is still here.'
+            . 'Show what is there nowTitleA third title' . self::BUTTON,
+            $page['notice'],
+        );
+        self::assertSame(['A third title', '<div>Theirs</div>', '2026-12-01'], self::stored());
+
+        $page = $this->saving('My title', '<div>Mine</div>', '2026-12-01', shown: $mine, over: $this->over);
+        self::assertSame([false, 'Saved.', ''], [$page['unsaved'], $page['notice'], $this->over]);
+        self::assertSame(['My title', '<div>Mine</div>', '2026-12-01'], self::stored());
+    }
+
+    /** Each answer says what the record is now, as the module left it: here the title loses its blanks. */
+    #[Test]
+    public function one_page_saves_as_often_as_it_likes(): void
+    {
+        $this->shown = $this->opened();
+        foreach ([['  First   title ', 'Mine'], ['Second title', ''], ['Second title', 'Mine again'], ['', 'Mine again'], ['Third title', 'Mine again']] as [$title, $description]) {
+            $page = $this->saving($title, "<div>Text of {$title}</div>", description: $description, shown: $this->shown);
+            self::assertSame($title === '' ? 'Fill in the field “Title”.' : 'Saved.', $page['notice']);
+        }
+        self::assertSame(['Third title', '<div>Text of Third title</div>', '2026-12-25'], self::stored());
+        self::assertSame('Mine again', $this->seo->get('stored:article')->description);
+    }
+
+    /** The text was stored and its metadata was not: that is this page's own save, and no reason to refuse the next one. */
+    #[Test]
+    public function half_a_save_does_not_stand_in_the_way_of_the_rest(): void
+    {
+        $this->shown = $this->opened();
+        $this->orm->getAdapter()->execute('CREATE TRIGGER full BEFORE UPDATE ON cms_content_seo BEGIN SELECT RAISE(ABORT, "No room."); END');
+        $page = $this->saving('New title', '<div>New text</div>', description: 'For the search', shown: $this->shown);
+        self::assertSame([true, 'The text was saved, but the search metadata was not. Save again.'], [$page['unsaved'], $page['notice']]);
+        $this->orm->getAdapter()->execute('DROP TRIGGER full');
+
+        self::assertSame('Saved.', $this->saving('New title', '<div>New text</div>', description: 'For the search', shown: $this->shown)['notice']);
+        self::assertSame('For the search', $this->seo->get('stored:article')->description);
+    }
+
+    /** The answer of that save could not say what the metadata is: what the page knew of it before still holds. */
+    #[Test]
+    public function metadata_that_could_not_be_read_for_once_is_what_it_was(): void
+    {
+        $this->seo->saveAuthored('stored:article', 'stored', ['description' => 'Mine']);
+        $this->shown = $this->opened();
+        $this->orm->getAdapter()->execute('ALTER TABLE cms_content_seo RENAME TO away');
+        $this->saving('New title', '<div>New text</div>', description: 'Mine, newer', shown: $this->shown);
+        $this->orm->getAdapter()->execute('ALTER TABLE away RENAME TO cms_content_seo');
+        $after = $this->shown;
+
+        self::assertSame('Saved.', $this->saving('New title', '<div>New text</div>', description: 'Mine, newer', shown: $after)['notice']);
+        self::assertSame('Mine, newer', $this->seo->get('stored:article')->description);
+
+        $this->seo->saveAuthored('stored:article', 'stored', ['description' => 'Theirs']);
+        self::assertStringContainsString('(Description in search results)', $this->saving('New title', '<div>New text</div>', description: 'Mine, newer', shown: $after)['notice']);
+        self::assertSame('Theirs', $this->seo->get('stored:article')->description);
+    }
+
+    /** A save that was refused for its own sake says nothing of the record: what the page was shown is still the old one. */
+    #[Test]
+    public function an_older_page_stays_one_until_its_text_is_stored(): void
+    {
+        $mine = $this->opened();
+        $this->saving('Old title', '<div>Theirs</div>', '2026-12-01');
+
+        self::assertSame('Fill in the field “Title”.', $this->saving('', '<div>Mine</div>', '2026-12-01', shown: $mine)['notice']);
+        self::assertSame([$mine, ''], [$this->shown, $this->over]);
+        self::assertStringStartsWith('Not saved: ', $this->saving('Mine', '<div>Mine</div>', '2026-12-01', shown: $this->shown)['notice']);
+
+        // The button is for the save it sends. Where that one is refused, the next has to ask again.
+        self::assertSame('Fill in the field “Title”.', $this->saving('', '<div>Mine</div>', '2026-12-01', shown: $mine, over: $this->over)['notice']);
+        self::assertSame([$mine, ''], [$this->shown, $this->over]);
+    }
+
+    /** The generator writes ten minutes after a save, while the author is still at it. The box it is suggested in is empty. */
+    #[Test]
+    public function what_a_machine_wrote_meanwhile_is_nobody_s_save(): void
+    {
+        $mine = $this->opened();
+        $this->seo->settle($this->seo->get('stored:article')->withGenerated(['title' => 'A newer title of a machine', 'description' => 'And a description'], 'hash-2'), 'stored', 'hash-2');
+
+        $page = $this->saving('My title', '<div>Mine</div>', description: '', shown: $mine);
+
+        self::assertSame(['Saved.', 'A newer title of a machine: '], [$page['notice'], $page['search']]);
+        self::assertSame('And a description', $this->seo->get('stored:article')->description);
+    }
+
+    /**
+     * An empty box means "suggest something" once a person owns the field, and it was drawn when nobody did.
+     *
+     * @param array<string, string> $before
+     * @param array<string, string> $theirs
+     */
+    #[Test]
+    #[DataProvider('metadata')]
+    public function metadata_saved_meanwhile_is_somebody_s(array $before, array $theirs, string $mine, string $there): void
+    {
+        $this->seo->saveAuthored('stored:article', 'stored', $before);
+        $shown = $this->opened();
+        $this->seo->saveAuthored('stored:article', 'stored', $theirs);
+
+        $page = $this->saving('Old title', '<div>Old text</div>', '2026-12-01', $mine, $shown);
+        self::assertSame(
+            'Not saved: the record has changed since you opened this page (Description in search results). What you typed is still here.'
+            . 'Show what is there nowDescription in search results' . $there . self::BUTTON,
+            $page['notice'],
+        );
+        self::assertSame($theirs['description'], $this->seo->get('stored:article')->description);
+
+        self::assertSame('Saved.', $this->saving('Old title', '<div>Old text</div>', '2026-12-01', $mine, $shown, $this->over)['notice']);
+        self::assertSame($mine, $this->seo->get('stored:article')->description);
+    }
+
+    /** @return iterable<string, array{array<string, string>, array<string, string>, string, string}> */
+    public static function metadata(): iterable
+    {
+        yield 'written there, an empty box here' => [[], ['description' => 'Theirs'], '', 'Theirs'];
+        yield 'given back there, still written here' => [['description' => 'Mine'], ['description' => ''], 'Mine', '(empty)'];
+        yield 'written on both sides' => [[], ['description' => 'Theirs'], 'Mine', 'Theirs'];
+    }
+
+    /** What both have is no question, and neither is what only this page changed. */
+    #[Test]
+    public function the_same_words_from_two_pages_are_one_text(): void
+    {
+        $mine = $this->opened();
+        $this->saving('Old title', '<div>The same</div>', '2026-12-01');
+
+        self::assertSame('Saved.', $this->saving('My title', '<div>The same</div>', '2026-12-01', shown: $mine)['notice']);
+        self::assertSame(['My title', '<div>The same</div>', '2026-12-01'], self::stored());
+    }
+
+    /** A page from before this, and whoever posts without having had one: as ever. */
+    #[Test]
+    #[TestWith([null])]
+    #[TestWith([''])]
+    #[TestWith(['{'])]
+    #[TestWith(['7'])]
+    #[TestWith(['{"title":7,"body":[]}'])]
+    public function a_save_that_does_not_say_what_it_was_shown_is_taken(?string $shown): void
+    {
+        self::assertSame('Saved.', $this->saving('My title', '<div>Mine</div>', shown: $shown)['notice']);
+        self::assertSame(['My title', '<div>Mine</div>', '2026-12-25'], self::stored());
+    }
+
+    /** What is said for the search is no reason to keep the text away, where it cannot even be read. */
+    #[Test]
+    public function a_text_is_stored_where_its_metadata_cannot_be_read(): void
+    {
+        $this->seo->saveAuthored('stored:article', 'stored', ['description' => 'Mine']);
+        $shown = $this->opened();
+        $this->orm->getAdapter()->execute('DROP TABLE cms_content_seo');
+
+        $page = $this->saving('My title', '<div>Mine</div>', description: 'Mine', shown: $shown);
+
+        self::assertSame('The text was saved, but the search metadata was not. Save again.', $page['notice']);
+        self::assertSame(['My title', '<div>Mine</div>', '2026-12-25'], self::stored());
+    }
+
+    /** @return array{string, string, string} title, text, day */
+    private static function stored(): array
+    {
+        return [StoredArticle::$values['title'], StoredArticle::$values['body'], StoredArticle::$values['day']];
     }
 }
 
