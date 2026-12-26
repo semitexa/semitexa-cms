@@ -12,8 +12,9 @@ namespace Semitexa\Cms\Domain\Model;
  * marks the save sees which fields are no longer what this author was shown.
  *
  * Marks and not the values: a page would carry every text twice. What a generator suggests for the
- * search counts as empty: nobody saved that, and its box is empty on the page. A field without a mark is
- * one the page knew nothing of, as where the metadata could not be read.
+ * search counts as empty: nobody saved that, and its box is empty on the page. A module that trims a
+ * line, or ends its lines in its own way, has changed nothing. A field without a mark is one the page
+ * knew nothing of, as where the metadata could not be read.
  */
 final readonly class ContentMarks
 {
@@ -34,7 +35,10 @@ final readonly class ContentMarks
             }
         }
 
-        return new self(array_map(static fn (string $value): string => substr(hash('sha256', $value), 0, 16), $values));
+        return new self(array_map(
+            static fn (string $value): string => substr(hash('sha256', trim(str_replace(["\r\n", "\r"], "\n", $value))), 0, 16),
+            $values,
+        ));
     }
 
     /** What a page sent back. One that says nothing, from before the marks or posted by a script, knew of no field. */
@@ -54,6 +58,16 @@ final readonly class ContentMarks
     public function with(self $earlier): self
     {
         return new self($this->marks + $earlier->marks);
+    }
+
+    /**
+     * These, and of the named fields the newer ones: what somebody was told of, and nothing else.
+     *
+     * @param list<string> $names
+     */
+    public function updated(self $newer, array $names): self
+    {
+        return new self(array_intersect_key($newer->marks, array_flip($names)) + $this->marks);
     }
 
     /** Whether a field has the same in both, as far as both know it. */

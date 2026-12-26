@@ -46,6 +46,8 @@ use Semitexa\Weave\Domain\Model\Node;
  */
 final class ARefusedSaveKeepsTheTextTest extends TestCase
 {
+    private const CHANGED = 'Not saved: the record has changed since you opened this page (Text).';
+
     /** @var array<string, array<string, list<class-string>>> */
     private array $discovered = [];
 
@@ -59,6 +61,9 @@ final class ARefusedSaveKeepsTheTextTest extends TestCase
     private string $shown = '';
 
     private string $over = '';
+
+    /** The marks of what has just been stored from it, beside those of what is there. */
+    private string $own = '';
 
     private const BUTTON = 'The button replaces what is there now with what is on your page, even in a field you did not change. '
         . 'To keep both, first copy what you need into this page.Replace with mine';
@@ -94,6 +99,7 @@ final class ARefusedSaveKeepsTheTextTest extends TestCase
         StoredArticle::$values = ['title' => 'Old title', 'day' => '2026-12-01', 'body' => '<div>Old text</div>'];
         StoredArticle::$refuses = null;
         StoredArticle::$moves = false;
+        StoredArticle::$meanwhile = null;
     }
 
     protected function tearDown(): void
@@ -113,6 +119,7 @@ final class ARefusedSaveKeepsTheTextTest extends TestCase
         $value = static fn (string $path): string => (string) $find->evaluate("string({$path})");
         self::assertSame(1, $find->query('//input[@name="title"]')->length, 'an empty title too has a field to fill in');
         $this->shown = $value('//form/input[@name="_shown"]/@value');
+        $this->own = $value('//form/input[@name="_shown"]/@data-own');
         $this->over = $value('//form/div[contains(@class, "notice")]/button[@type="submit" and @name="_over"]/@value');
 
         return [
@@ -379,16 +386,19 @@ final class ARefusedSaveKeepsTheTextTest extends TestCase
 
     /** The text was stored and its metadata was not: that is this page's own save, and no reason to refuse the next one. */
     #[Test]
-    public function half_a_save_does_not_stand_in_the_way_of_the_rest(): void
+    #[TestWith([false])]
+    #[TestWith([true])]
+    public function half_a_save_does_not_stand_in_the_way_of_the_rest(bool $typedOn): void
     {
         $this->shown = $this->opened();
         $this->orm->getAdapter()->execute('CREATE TRIGGER full BEFORE UPDATE ON cms_content_seo BEGIN SELECT RAISE(ABORT, "No room."); END');
         $page = $this->saving('New title', '<div>New text</div>', description: 'For the search', shown: $this->shown);
         self::assertSame([true, 'The text was saved, but the search metadata was not. Save again.'], [$page['unsaved'], $page['notice']]);
         $this->orm->getAdapter()->execute('DROP TRIGGER full');
+        [$marks, $description] = $typedOn ? [$this->own, 'For the search, longer'] : [$this->shown, 'For the search'];
 
-        self::assertSame('Saved.', $this->saving('New title', '<div>New text</div>', description: 'For the search', shown: $this->shown)['notice']);
-        self::assertSame('For the search', $this->seo->get('stored:article')->description);
+        self::assertSame('Saved.', $this->saving('New title', '<div>New text</div>', description: $description, shown: $marks)['notice']);
+        self::assertSame($description, $this->seo->get('stored:article')->description);
     }
 
     /** The answer of that save could not say what the metadata is: what the page knew of it before still holds. */
@@ -484,6 +494,140 @@ final class ARefusedSaveKeepsTheTextTest extends TestCase
         self::assertSame(['My title', '<div>The same</div>', '2026-12-01'], self::stored());
     }
 
+    /** A module that took a text over from elsewhere has it in its own spelling. Sent as it is there, or stored as it is there, it is no question. */
+    #[Test]
+    #[TestWith(['<div>The same<br>text</div>', '<div>The same<br>text</div>'])]
+    #[TestWith(['<div>The same<br />text</div>', '<div>The same<script>alert(1)</script><br>text</div>'])]
+    public function a_text_that_is_there_already_is_no_question_in_either_spelling(string $there, string $sent): void
+    {
+        $mine = $this->opened();
+        StoredArticle::$values['body'] = $there;
+
+        self::assertSame('Saved.', $this->saving('Old title', $sent, '2026-12-01', shown: $mine)['notice']);
+    }
+
+    /** It is a yes to what the notice showed. What else is new there, its author has not heard of. */
+    #[Test]
+    public function the_button_goes_over_nothing_it_was_not_shown_for(): void
+    {
+        $mine = $this->opened();
+        $this->saving('Old title', '<div>Theirs</div>', '2026-12-24', 'Theirs');
+        // For once the metadata cannot be looked at, and the day is the one this page has just been given too.
+        $this->orm->getAdapter()->execute('ALTER TABLE cms_content_seo RENAME TO away');
+        self::assertStringContainsString('(Text)', $this->saving('Old title', '<div>Mine</div>', '2026-12-24', 'Mine', $mine)['notice']);
+        $this->orm->getAdapter()->execute('ALTER TABLE away RENAME TO cms_content_seo');
+
+        $page = $this->saving('Old title', '<div>Mine</div>', '2026-12-23', 'Mine', $mine, $this->over);
+        self::assertStringContainsString('(Day, Description in search results)', $page['notice']);
+        self::assertSame(['Old title', '<div>Theirs</div>', '2026-12-24'], self::stored());
+        self::assertSame('Theirs', $this->seo->get('stored:article')->description);
+
+        // Asked about the rest, the author says yes to all three.
+        self::assertSame('Saved.', $this->saving('Old title', '<div>Mine</div>', '2026-12-23', 'Mine', $mine, $this->over)['notice']);
+        self::assertSame(['Old title', '<div>Mine</div>', '2026-12-23'], self::stored());
+        self::assertSame('Mine', $this->seo->get('stored:article')->description);
+    }
+
+    /**
+     * Another page may save after this one is stored and before the record is looked at for the answer. The page that
+     * then shows theirs is made of it, and one that was typed on, and keeps its own text, is made of its own.
+     */
+    #[Test]
+    public function what_was_stored_from_here_is_told_apart_from_what_is_there(): void
+    {
+        $this->shown = $this->opened();
+        self::assertSame('', $this->own, 'a page that is opened has stored nothing');
+        StoredArticle::$meanwhile = static function (): void { StoredArticle::$values['body'] = '<div>Theirs</div>'; };
+        $page = $this->saving(' My  title', '<div>Mine</div>', description: 'For the search', shown: $this->shown);
+        StoredArticle::$meanwhile = null;
+
+        self::assertSame(['Saved.', 'My title', '<div>Theirs</div>'], [$page['notice'], $page['title'], $page['body']]);
+        [$there, $own] = [(array) json_decode($this->shown, true), (array) json_decode($this->own, true)];
+        self::assertSame(array_keys($there), array_keys($own));
+        self::assertSame(['body'], array_keys(array_diff_assoc($own, $there)), 'the title is this page\'s, though the module writes it in its own way');
+
+        [$there, $own] = [$this->shown, $this->own];
+        self::assertStringContainsString('(Text)', $this->saving('My title', '<div>Mine, longer</div>', shown: $own)['notice']);
+        self::assertSame('', $this->own, 'nor has one that is refused');
+        self::assertSame('<div>Theirs</div>', StoredArticle::$values['body']);
+        self::assertSame('Saved.', $this->saving('My title', '<div>Theirs, longer</div>', description: 'For the search', shown: $there)['notice']);
+    }
+
+    /**
+     * Else an author who typed on while a save was on its way is asked about a change that nobody made.
+     *
+     * @param non-empty-string $notice
+     */
+    #[Test]
+    #[TestWith(['<div class="text" data-x>One<br />TWO <a title="A &gt; b" href="/mine" rel="nofollow">link</a> <img alt="" src="/os/app/cms/media/mine" width="9" /></div>', 'Saved.'])]
+    #[TestWith(['<div>One<br>two <a href="/mine">link</a><img src="/os/app/cms/media/mine"><img src="/os/app/cms/media/theirs"></div>', self::CHANGED])]
+    #[TestWith(['<div>One<br>two <a href="/mine">link</a><img src="/os/app/cms/media/theirs"></div>', self::CHANGED])]
+    #[TestWith(['<div>One<br>two <a href="/theirs">link</a><img src="/os/app/cms/media/mine"></div>', self::CHANGED])]
+    #[TestWith(['<div>One<br>two, theirs <a href="/mine">link</a><img src="/os/app/cms/media/mine"></div>', self::CHANGED])]
+    #[TestWith(['<h1>One<br>two <a href="/mine">link</a><img src="/os/app/cms/media/mine"></h1>', self::CHANGED])]
+    public function what_the_module_writes_in_its_own_way_is_no_change_from_elsewhere(string $written, string $notice): void
+    {
+        $this->shown = $this->opened();
+        StoredArticle::$meanwhile = static function () use ($written): void { StoredArticle::$values['body'] = $written; };
+        $this->saving('My  title', '<div>One<br>two <a href="/mine">link</a><img src="/os/app/cms/media/mine"></div>', shown: $this->shown);
+        StoredArticle::$meanwhile = null;
+
+        self::assertStringStartsWith($notice, $this->saving('My  title x', '<div>One<br>two, and three</div>', shown: $this->own)['notice']);
+    }
+
+    /** Metadata that was not stored is this page's alone. What another page has stored of it since is still news, to either. */
+    #[Test]
+    public function metadata_that_was_not_stored_is_made_of_what_the_page_knew(): void
+    {
+        $this->shown = $this->opened();
+        StoredArticle::$meanwhile = function (): void {
+            $this->seo->saveAuthored('stored:article', 'stored', ['description' => 'Theirs']);
+            $this->orm->getAdapter()->execute('CREATE TRIGGER full BEFORE UPDATE ON cms_content_seo BEGIN SELECT RAISE(ABORT, "No room."); END');
+        };
+        $page = $this->saving('New title', '<div>New text</div>', description: 'Mine', shown: $this->shown);
+        StoredArticle::$meanwhile = null;
+        $this->orm->getAdapter()->execute('DROP TRIGGER full');
+
+        self::assertSame('The text was saved, but the search metadata was not. Save again.', $page['notice']);
+        foreach ([$this->shown, $this->own] as $marks) {
+            self::assertStringContainsString('(Description in search results)', $this->saving('New title', '<div>New text</div>', description: 'Mine', shown: $marks)['notice']);
+        }
+        self::assertSame('Theirs', $this->seo->get('stored:article')->description);
+    }
+
+    /** The author said yes to what was there. That holds until it is done, and not for what came later. */
+    #[Test]
+    public function a_yes_whose_metadata_was_not_stored_is_not_asked_for_again(): void
+    {
+        $mine = $this->opened();
+        $this->seo->saveAuthored('stored:article', 'stored', ['description' => 'Theirs']);
+        $this->saving('New title', '<div>New text</div>', description: 'Mine', shown: $mine);
+        $this->orm->getAdapter()->execute('CREATE TRIGGER full BEFORE UPDATE ON cms_content_seo BEGIN SELECT RAISE(ABORT, "No room."); END');
+        $page = $this->saving('New title', '<div>New text</div>', description: 'Mine', shown: $mine, over: $this->over);
+        $this->orm->getAdapter()->execute('DROP TRIGGER full');
+        self::assertSame('The text was saved, but the search metadata was not. Save again.', $page['notice']);
+
+        self::assertSame('Saved.', $this->saving('New title', '<div>New text</div>', description: 'Mine', shown: $this->shown)['notice']);
+        self::assertSame('Mine', $this->seo->get('stored:article')->description);
+    }
+
+    /** What could not be compared is not written: the text goes, and the metadata stays on the page. */
+    #[Test]
+    public function metadata_nobody_could_look_at_is_not_written_over(): void
+    {
+        $shown = $this->opened();
+        $this->seo->saveAuthored('stored:article', 'stored', ['description' => 'Theirs']);
+        $this->orm->getAdapter()->execute('ALTER TABLE cms_content_seo RENAME TO away');
+        StoredArticle::$meanwhile = function (): void { $this->orm->getAdapter()->execute('ALTER TABLE away RENAME TO cms_content_seo'); };
+
+        $page = $this->saving('New title', '<div>New text</div>', description: 'Mine', shown: $shown);
+        StoredArticle::$meanwhile = null;
+
+        self::assertSame(['The text was saved, but the search metadata was not. Save again.', true, 'New title'], [$page['notice'], $page['unsaved'], StoredArticle::$values['title']]);
+        self::assertSame('Theirs', $this->seo->get('stored:article')->description);
+        self::assertStringContainsString('(Description in search results)', $this->saving('New title', '<div>New text</div>', description: 'Mine', shown: $this->shown)['notice']);
+    }
+
     /** A page from before this, and whoever posts without having had one: as ever. */
     #[Test]
     #[TestWith([null])]
@@ -533,6 +677,9 @@ final class StoredArticle implements ContentEditorInterface
     /** Whether a save gives the record another ref than it was saved under. */
     public static bool $moves = false;
 
+    /** What somebody else does as soon as a save is stored. */
+    public static ?\Closure $meanwhile = null;
+
     private bool $moved = false;
 
     public function editorId(): string
@@ -560,5 +707,8 @@ final class StoredArticle implements ContentEditorInterface
         }
         self::$values = ['title' => (string) preg_replace('/\s+/', ' ', trim($values['title']))] + $values;
         $this->moved = self::$moves;
+        if (self::$meanwhile !== null) {
+            (self::$meanwhile)();
+        }
     }
 }

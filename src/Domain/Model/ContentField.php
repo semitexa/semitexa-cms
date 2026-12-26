@@ -49,6 +49,11 @@ use Semitexa\Cms\Domain\Contract\ContentEditorInterface;
  * stores an asset id for an IMAGE. The prediction was right about the shape
  * and wrong about the price.
  *
+ * ## Its name
+ *
+ * The name of its input in the form of the page, so not `ref`, `csrf_token`, `seo` or one that begins with
+ * an underscore: those the form keeps for itself.
+ *
  * An unknown kind is not an error: the editor falls back to a textarea, which
  * degrades to something an author can still use rather than to a blank space.
  */

@@ -27,8 +27,11 @@ final readonly class ContentMeanwhile
         . '.notice dd.drawn{white-space:normal}.notice dd img{max-width:100%;height:auto;border-radius:8px}'
         . '.notice p{margin:8px 0}';
 
-    /** @param non-empty-list<ContentField> $fields as the record has them now */
-    private function __construct(private array $fields, private ContentMarks $now)
+    /**
+     * @param non-empty-list<ContentField> $fields as the record has them now
+     * @param ContentMarks $told what the page knows of the record once its author has read this
+     */
+    private function __construct(private array $fields, private ContentMarks $told)
     {
     }
 
@@ -37,11 +40,11 @@ final readonly class ContentMeanwhile
      * what is being saved.
      *
      * @param ContentDraft $record as it is now, with $seo
-     * @param ContentDraft $mine   as this save would leave it, with $mySeo
+     * @param ContentMarks ...$mine what is being saved: as it was sent, and as it would be stored
      */
-    public static function between(ContentMarks $shown, ContentDraft $record, ?ContentSeo $seo, ContentDraft $mine, ?ContentSeo $mySeo): ?self
+    public static function between(ContentMarks $shown, ContentDraft $record, ?ContentSeo $seo, ContentMarks ...$mine): ?self
     {
-        [$now, $after] = [ContentMarks::of($record, $seo), ContentMarks::of($mine, $mySeo)];
+        $now = ContentMarks::of($record, $seo);
         $fields = $record->fields;
         if ($seo !== null) {
             foreach (ContentSeo::EDITOR_FIELDS as $name) {
@@ -50,10 +53,11 @@ final readonly class ContentMeanwhile
         }
         $taken = array_values(array_filter(
             $fields,
-            static fn (ContentField $field): bool => !$shown->agrees($now, $field->name) && !$after->agrees($now, $field->name),
+            static fn (ContentField $field): bool => !$shown->agrees($now, $field->name)
+                && !array_any($mine, static fn (ContentMarks $marks): bool => $marks->agrees($now, $field->name)),
         ));
 
-        return $taken === [] ? null : new self($taken, $now);
+        return $taken === [] ? null : new self($taken, $shown->updated($now, array_map(static fn (ContentField $field): string => $field->name, $taken)));
     }
 
     /** Why the save was refused. */
@@ -68,7 +72,8 @@ final readonly class ContentMeanwhile
 
     /**
      * What is there now, and the button that puts the author's own in its place. It names what they were
-     * told of, for the save it sends: if that is changed once more, they are asked once more.
+     * told of, for the save it sends: if that is changed once more, or another field was, they are asked
+     * once more.
      */
     public function choice(ContentHtmlSanitizer $sanitizer): string
     {
@@ -94,7 +99,7 @@ final readonly class ContentMeanwhile
         return '<details><summary>' . CmsText::html('save.show_now', [], 'Show what is there now') . '</summary>'
             . '<dl>' . $shown . '</dl></details>'
             . '<p>' . CmsText::html('save.over_hint', [], 'The button replaces what is there now with what is on your page, even in a field you did not change. To keep both, first copy what you need into this page.') . '</p>'
-            . '<button class="ghost" type="submit" name="' . ContentSavePayload::OVER . '" value="' . self::escape($this->now->toString()) . '">'
+            . '<button class="ghost" type="submit" name="' . ContentSavePayload::OVER . '" value="' . self::escape($this->told->toString()) . '">'
             . CmsText::html('save.over', [], 'Replace with mine') . '</button>';
     }
 

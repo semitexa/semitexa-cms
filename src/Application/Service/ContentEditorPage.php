@@ -45,6 +45,7 @@ final class ContentEditorPage
      * @param array<string, string> $seo the metadata the author sent, when it was not stored.
      * @param ?string $shown what the text here is made of (ContentMarks), as a save knows it: null when a page is opened.
      * @param string $choice markup after the error: what the author can do about it.
+     * @param string $own the same of the text that has just been stored: the record may hold another already.
      */
     public function render(
         ContentDraft $draft,
@@ -55,6 +56,7 @@ final class ContentEditorPage
         array $seo = [],
         ?string $shown = null,
         string $choice = '',
+        string $own = '',
     ): string {
         // Editing a page is writing, not filling in a form. So the draft is
         // split by what the author is actually doing: the name of the thing,
@@ -131,7 +133,7 @@ final class ContentEditorPage
         // none. What was sent has no other copy, so that is still shown.
         $kept = isset($this->seoStore) && trim($draft->ref) !== '' ? $this->seoStore->tryGet($draft->ref) : null;
         $panelFields .= $this->seoSection($kept ?? ($seo === [] ? null : new ContentSeo($draft->ref)), $seo);
-        $shown = $this->escape($shown ?? ContentMarks::of($draft, $kept)->toString());
+        $shown = $this->escape($shown ?? ContentMarks::of($draft, $kept)->toString()) . ($own === '' ? '' : '" data-own="' . $this->escape($own));
 
         $properties = CmsText::html('editor.properties', [], 'Properties');
         $panel = '';

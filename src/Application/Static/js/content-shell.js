@@ -124,6 +124,7 @@
     new FormData(form).forEach(function (value, name) { fields.append(name, value.replace(/\r\n|\r|\n/g, '\r\n')); });
     fields.set('_csrf', csrfToken());
     if (by && by.name) { fields.set(by.name, by.value); }
+    var mine = values(form.querySelector('.body'));
     var limit = new AbortController();
     setTimeout(function () { limit.abort(); }, SAVE_TIMEOUT_MS);
     going = true;
@@ -144,8 +145,8 @@
         var theirs = page.querySelector('form[data-editor]');
         // Only the editor's whole page with a word about the save is an answer to it.
         if (theirs && !(theirs.querySelector('.notice') && theirs.querySelector('.body'))) { theirs = null; }
+        var there = theirs && values(theirs.querySelector('.body'));
         going = false;
-        if (theirs) { basedOn(theirs.querySelector('input[name="_shown"]')); }
         say(theirs ? theirs.querySelector('.notice') : notice(whyNot(answer.status)));
         if (theirs && !theirs.hasAttribute('data-unsaved')) {
           sent = false;
@@ -155,14 +156,31 @@
           dirty = dirty || sent || theirs !== null;
           wanted = null;
         }
+        if (theirs) { basedOn(theirs.querySelector('input[name="_shown"]'), there, mine); }
         goOn();
       });
   }
 
-  /** What the record held when the text here was made of it: the server puts this text over nothing newer. An answer that does not say is of a server that does not ask. */
-  function basedOn(says) {
+  /**
+   * What the record held when the text here was made of it: the server puts this text over nothing newer. An answer
+   * that does not say is of a server that does not ask.
+   *
+   * A save from another page may have come between this one and the look at the record that the answer shows (`there`).
+   * Where this page keeps its own text, that is made of what was stored from here (`data-own`), and not of theirs.
+   */
+  function basedOn(says, there, mine) {
     var shown = form.querySelector('input[name="_shown"]');
-    if (shown) { shown.value = says ? says.value : ''; }
+    if (!shown) { return; }
+    shown.value = says ? says.value : '';
+    if (!says || !says.dataset.own) { return; }
+    var body = form.querySelector('.body');
+    // A plain field that was left alone since takes what is there, as the whole page does when all were.
+    body.querySelectorAll(NAMED + ':not([type="hidden"])').forEach(function (field) {
+      if (field.value === mine[field.name] && field.name in there) { field.value = there[field.name]; }
+    });
+    var here = values(body), own = JSON.parse(says.dataset.own), marks = JSON.parse(shown.value);
+    Object.keys(own).forEach(function (name) { if (here[name] !== there[name]) { marks[name] = own[name]; } });
+    shown.value = JSON.stringify(marks);
   }
 
   function whyNot(status) {
@@ -208,20 +226,24 @@
     // what was typed since, nor take the place away from under a picture that is still coming, or being chosen.
     var old = form.querySelector('.body');
     var fresh = theirs.querySelector('.body');
-    if (!dirty && pending === 0 && !picking && values(old) !== values(fresh)) { renew(old, fresh); }
+    if (!dirty && pending === 0 && !picking && JSON.stringify(values(old)) !== JSON.stringify(values(fresh))) { renew(old, fresh); }
   }
 
+  // The editor's toolbar has a field of its own, for the address of a link.
+  var NAMED = '[name]:not([data-trix-input])';
+
   /**
-   * What the fields hold, however the markup in one is written: the server says `<br />` where the editor says `<br>`.
-   * What is typed as it is, is compared as it is. The editor's toolbar has a field of its own, for the address of a link.
+   * What the fields hold, by name, however the markup in one is written: the server says `<br />` where the editor
+   * says `<br>`. What is typed as it is, is compared as it is.
    */
   function values(body) {
     var box = document.implementation.createHTMLDocument('').createElement('div');
-    return JSON.stringify(Array.prototype.map.call(body.querySelectorAll('[name]:not([data-trix-input])'), function (field) {
-      if (field.type !== 'hidden') { return [field.name, field.value]; }
-      box.innerHTML = field.value;
-      return [field.name, box.innerHTML];
-    }));
+    var held = {};
+    body.querySelectorAll(NAMED).forEach(function (field) {
+      box.innerHTML = field.type === 'hidden' ? field.value : '';
+      held[field.name] = field.type === 'hidden' ? box.innerHTML : field.value;
+    });
+    return held;
   }
 
   /** The fresh fields in the place of the old ones, as far down and with the caret where it was. */

@@ -112,6 +112,7 @@ final class ContentSaveHandler implements TypedHandlerInterface
         $contentSaved = false;
         $values = $submitted;
         $meanwhile = null;
+        $mySeo = null;
 
         try {
             if ($error === null) {
@@ -129,8 +130,19 @@ final class ContentSaveHandler implements TypedHandlerInterface
                 $error = self::missingRequired($before, $clean->values);
             }
 
+            // What somebody else saved since this page was made, where this save would take it back. The check and the
+            // write are two steps, on a store only the module knows: two saves in the same instant both pass.
             if ($error === null && isset($clean)) {
-                $meanwhile = $this->savedMeanwhile($payload, $before, $before->withValues($clean->values));
+                // Where they cannot be read the text still goes, and what was sent of them stays on the page.
+                $theirSeo = $this->metadata($before->ref);
+                $mySeo = $theirSeo?->withAuthored($theirSeo->editorSubmission($seo));
+                $meanwhile = ContentMeanwhile::between(
+                    ContentMarks::read($payload->over()),
+                    $before,
+                    $theirSeo,
+                    ContentMarks::of($before->withValues($submitted), $mySeo),
+                    ContentMarks::of($before->withValues($clean->values), $mySeo),
+                );
                 $error = $meanwhile?->said();
             }
 
@@ -143,7 +155,7 @@ final class ContentSaveHandler implements TypedHandlerInterface
                 // «Saved.» is discovered by reopening it, which is the
                 // worst moment and the wrong person to discover it.
                 $warning = $clean->notice(CmsText::t(...));
-                $this->saveSeo($ref, $editor->editorId(), $seo);
+                $this->saveSeo($ref, $editor->editorId(), $seo, $mySeo !== null);
                 $seo = [];
                 $this->queueTranslation($ref, $editor->editorId());
                 $saved = $editor->load($ref);
@@ -179,6 +191,14 @@ final class ContentSaveHandler implements TypedHandlerInterface
         // Stored by a module that then keeps it under another ref, it is what was stored.
         $draft = ($contentSaved ? $editor->load($ref) : null) ?? $before->withValues($values);
 
+        // What the next save is compared with. Of metadata that was not stored that is what the page knew before.
+        [$shown, $own] = [$payload->shown(), ''];
+        if ($contentSaved) {
+            $knew = ContentMarks::read($payload->over());
+            $shown = ContentMarks::of($draft, $seo === [] ? $this->metadata($draft->ref) : null)->with($knew)->toString();
+            $own = ContentMarks::of($before->withValues(self::asWritten($values, $draft)), $seo === [] ? $mySeo : null)->with($knew)->toString();
+        }
+
         return $this->html($resource, $this->page->render(
             $draft,
             $this->csrfToken(),
@@ -186,27 +206,34 @@ final class ContentSaveHandler implements TypedHandlerInterface
             $error,
             $warning,
             $seo,
-            $contentSaved ? ContentMarks::of($draft, $this->metadata($draft->ref))->with(ContentMarks::read($payload->shown()))->toString() : $payload->shown(),
+            $shown,
             $meanwhile?->choice($this->sanitizer) ?? '',
+            $own,
         ));
     }
 
     /**
-     * What somebody else saved since this page was made, where this save would take it back. The check and
-     * the write are two steps, on a store only the module knows: two saves in the same instant both pass.
+     * What was sent, as the record has it where that is only the module's own way to write the same: other spaces,
+     * letters or attributes. Taken for a text from another page, it would have the author asked about their own words.
+     * Where a link leads and what a picture shows is no way to write.
+     *
+     * @param array<string, string> $values
+     * @return array<string, string>
      */
-    private function savedMeanwhile(ContentSavePayload $payload, ContentDraft $record, ContentDraft $mine): ?ContentMeanwhile
+    private static function asWritten(array $values, ContentDraft $stored): array
     {
-        // Where the metadata cannot be read the text still goes: whether they do is found out in saveSeo().
-        $seo = $this->metadata($record->ref);
+        $bare = static fn (string $value): string => mb_strtolower((string) preg_replace('/\s+/u', '', (string) preg_replace_callback(
+            '/<(\/?\w+)([^>]*)>/u',
+            static fn (array $tag): string => '<' . $tag[1] . (preg_match('/\s(?:href|src)="[^"]*"/u', $tag[2], $to) === 1 ? $to[0] : '') . '>',
+            $value,
+        )));
+        foreach ($stored->fields as $field) {
+            if (isset($values[$field->name]) && $bare($values[$field->name]) === $bare($field->value)) {
+                $values[$field->name] = $field->value;
+            }
+        }
 
-        return ContentMeanwhile::between(
-            ContentMarks::read($payload->over()),
-            $record,
-            $seo,
-            $mine,
-            $seo?->withAuthored($seo->editorSubmission($payload->submittedSeo())),
-        );
+        return $values;
     }
 
     private function metadata(string $ref): ?ContentSeo
@@ -285,11 +312,15 @@ final class ContentSaveHandler implements TypedHandlerInterface
      * editor that never offered the fields is not an author clearing them.
      *
      * @param array<string, string> $values
+     * @param bool $compared with what is there: else they might take back what was saved from another page
      */
-    private function saveSeo(string $ref, string $editorId, array $values): void
+    private function saveSeo(string $ref, string $editorId, array $values, bool $compared): void
     {
         if ($values === [] || !isset($this->seo)) {
             return;
+        }
+        if (!$compared) {
+            throw new \RuntimeException("The search metadata of {$ref} could not be read.");
         }
 
         // Through the record, because a blank box means different things
