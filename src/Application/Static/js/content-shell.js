@@ -27,7 +27,7 @@
   var dirty = false;  // changed since it was sent last
   var going = false;  // a save is on its way
   var sent = false;   // and what it took along is stored nowhere yet
-  var wanted = false; // Save was pressed while it had to wait
+  var wanted = null;  // the button that was pressed for a save while it had to wait, or true: an older browser does not say which
   var picking = false; // a file is being chosen, for a field that is on the page now
 
   // --- is my work safe? ---------------------------------------------------
@@ -104,23 +104,27 @@
 
   form.addEventListener('submit', function (event) {
     event.preventDefault();
-    if (busy()) { wanted = true; show(); return; }
-    save();
+    if (busy()) { wanted = event.submitter || true; show(); return; }
+    save(event.submitter);
   });
 
   /** Something that Save had to wait for has come. Pressed again, it waits for the rest. */
   function goOn() {
-    var goes = wanted && dirty;
-    wanted = wanted && busy();
+    var goes = dirty && wanted;
+    wanted = busy() ? wanted : null;
     show();
-    if (goes) { pressSave(); }
+    // What a notice offered went with it, when an answer has come since.
+    if (goes && goes.isConnected) { goes.click(); } else if (goes) { pressSave(); }
   }
 
-  function save() {
+  /** `by` is Save, or the button of a notice: that one is for this save alone, and has the last word as in a posted form. */
+  function save(by) {
     var fields = new URLSearchParams();
     // The lines end as a posted form ends them.
     new FormData(form).forEach(function (value, name) { fields.append(name, value.replace(/\r\n|\r|\n/g, '\r\n')); });
     fields.set('_csrf', csrfToken());
+    if (by && by.name) { fields.set(by.name, by.value); }
+    var mine = values(form.querySelector('.body'));
     var limit = new AbortController();
     setTimeout(function () { limit.abort(); }, SAVE_TIMEOUT_MS);
     going = true;
@@ -141,6 +145,7 @@
         var theirs = page.querySelector('form[data-editor]');
         // Only the editor's whole page with a word about the save is an answer to it.
         if (theirs && !(theirs.querySelector('.notice') && theirs.querySelector('.body'))) { theirs = null; }
+        var there = theirs && values(theirs.querySelector('.body'));
         going = false;
         say(theirs ? theirs.querySelector('.notice') : notice(whyNot(answer.status)));
         if (theirs && !theirs.hasAttribute('data-unsaved')) {
@@ -149,10 +154,33 @@
         } else {
           // Refused, or as unsaved as it was. And the author reads why before it goes again.
           dirty = dirty || sent || theirs !== null;
-          wanted = false;
+          wanted = null;
         }
+        if (theirs) { basedOn(theirs.querySelector('input[name="_shown"]'), there, mine); }
         goOn();
       });
+  }
+
+  /**
+   * What the record held when the text here was made of it: the server puts this text over nothing newer. An answer
+   * that does not say is of a server that does not ask.
+   *
+   * A save from another page may have come between this one and the look at the record that the answer shows (`there`).
+   * Where this page keeps its own text, that is made of what was stored from here (`data-own`), and not of theirs.
+   */
+  function basedOn(says, there, mine) {
+    var shown = form.querySelector('input[name="_shown"]');
+    if (!shown) { return; }
+    shown.value = says ? says.value : '';
+    if (!says || !says.dataset.own) { return; }
+    var body = form.querySelector('.body');
+    // A plain field that was left alone since takes what is there, as the whole page does when all were.
+    body.querySelectorAll(NAMED + ':not([type="hidden"])').forEach(function (field) {
+      if (field.value === mine[field.name] && field.name in there) { field.value = there[field.name]; }
+    });
+    var here = values(body), own = JSON.parse(says.dataset.own), marks = JSON.parse(shown.value);
+    Object.keys(own).forEach(function (name) { if (here[name] !== there[name]) { marks[name] = own[name]; } });
+    shown.value = JSON.stringify(marks);
   }
 
   function whyNot(status) {
@@ -198,20 +226,24 @@
     // what was typed since, nor take the place away from under a picture that is still coming, or being chosen.
     var old = form.querySelector('.body');
     var fresh = theirs.querySelector('.body');
-    if (!dirty && pending === 0 && !picking && values(old) !== values(fresh)) { renew(old, fresh); }
+    if (!dirty && pending === 0 && !picking && JSON.stringify(values(old)) !== JSON.stringify(values(fresh))) { renew(old, fresh); }
   }
 
+  // The editor's toolbar has a field of its own, for the address of a link.
+  var NAMED = '[name]:not([data-trix-input])';
+
   /**
-   * What the fields hold, however the markup in one is written: the server says `<br />` where the editor says `<br>`.
-   * What is typed as it is, is compared as it is. The editor's toolbar has a field of its own, for the address of a link.
+   * What the fields hold, by name, however the markup in one is written: the server says `<br />` where the editor
+   * says `<br>`. What is typed as it is, is compared as it is.
    */
   function values(body) {
     var box = document.implementation.createHTMLDocument('').createElement('div');
-    return JSON.stringify(Array.prototype.map.call(body.querySelectorAll('[name]:not([data-trix-input])'), function (field) {
-      if (field.type !== 'hidden') { return [field.name, field.value]; }
-      box.innerHTML = field.value;
-      return [field.name, box.innerHTML];
-    }));
+    var held = {};
+    body.querySelectorAll(NAMED).forEach(function (field) {
+      box.innerHTML = field.type === 'hidden' ? field.value : '';
+      held[field.name] = field.type === 'hidden' ? box.innerHTML : field.value;
+    });
+    return held;
   }
 
   /** The fresh fields in the place of the old ones, as far down and with the caret where it was. */
@@ -297,7 +329,7 @@
   // author is told, and decides.
   function uploads(by, failed) {
     pending += by;
-    if (failed) { wanted = false; }
+    if (failed) { wanted = null; }
     goOn();
   }
   form.addEventListener('cms:upload', function (event) { uploads(event.detail.by, event.detail.failed); });

@@ -2,7 +2,7 @@ import { expect, type Frame, type Page, type Route, test } from '@playwright/tes
 
 /**
  * tk-cms-refused-save-loses-the-text, tk-cms-save-answered-by-another-page: what an author typed is
- * theirs until it is stored.
+ * theirs until it is stored. tk-cms-page-older-than-the-record: and what somebody else stored is theirs.
  *
  * The page stays where it is while it is saved, whatever answers. It says that it holds something
  * unsaved until the record has it, and so an OS window with that page asks before it closes. The records
@@ -298,6 +298,7 @@ test.describe('what was typed and not stored', () => {
         await text.click();
         await page.keyboard.press('Control+End');
         await page.keyboard.type('!'); // one key: the editor takes back what was typed within the same five seconds of the clock
+        await expect(page.locator('input[name="body"]')).toHaveValue(/!/); // it tells of the key on the next frame, and no hand is faster
         await page.route('**/os/app/cms/save', async (route) => {
             const response = await route.fetch();
             await route.fulfill({ response, body: (await response.text()).replace('<span class="top__acts">', '$&<a class="ghost" href="/new-address">View</a>') });
@@ -437,11 +438,15 @@ test.describe('what was typed and not stored', () => {
             await expect(notice).toHaveText('Saved.');
             await chooser.setFiles({ name: 'a.png', mimeType: 'image/png', buffer: Buffer.from('x') });
             await expect.poll(state).toBe(HELD);
+            const before = page.locator('.body[data-before]');
+            await page.locator('.body').evaluate((body: HTMLElement) => { body.dataset.before = ''; });
+            await title.fill('Newer title ');
             await save.click();
             await answer();
             await expect.poll(state).toBe('Saved');
             expect(saves.map((sent) => `${sent.cover} ${sent.body}`.includes('e2e-picture'))).toEqual([false, true]);
-            await expect(title).toHaveValue('New title');
+            await expect(title).toHaveValue('Newer title');
+            await expect(before, 'nothing is being chosen any more: the page shows what is stored').toHaveCount(0);
         });
     }
 
@@ -588,5 +593,259 @@ test.describe('what was typed and not stored', () => {
         await cross.click();
         await expect(own).toHaveCount(0);
         await expect(question).toHaveCount(0);
+    });
+});
+
+test.describe('what was saved from another page since this one was opened', () => {
+    test.beforeEach(({ page }) => signIn(page));
+
+    async function savedFrom(other: Page, words: string): Promise<void> {
+        await write(other, `<div>${words}</div>`);
+        await Promise.all([other.waitForResponse('**/os/app/cms/save'), parts(other).save.click()]);
+        await expect.poll(parts(other).state).toBe('Saved');
+    }
+
+    const asked = (page: Page) => ({
+        there: parts(page).notice.locator('dd'),
+        mine: parts(page).notice.getByRole('button', { name: 'Replace with mine' }),
+    });
+    const CHANGED = 'Not saved: the record has changed since you opened this page (Текст). What you typed is still here.';
+
+    test('stays in the record until the author has seen it and puts theirs in its place', async ({ page, context }) => {
+        const ref = 'demo:article:e2e-older-page';
+        await stored(page, ref);
+        const other = await context.newPage();
+        await open(other, ref);
+        await savedFrom(other, 'Theirs');
+
+        const { title, text, save, notice, state } = parts(page);
+        const { there, mine } = asked(page);
+        await title.fill('My title');
+        await write(page, '<div>Mine</div>');
+        await save.click();
+        await expect(notice).toContainText(CHANGED);
+        await expect(there).toBeHidden();
+        await notice.locator('summary').click();
+        await expect(there).toBeVisible();
+        await expect(there).toHaveText('Theirs');
+        await expect(title).toHaveValue('My title');
+        await expect(text).toHaveText('Mine');
+        await expect.poll(state).toBe(HELD);
+
+        // Save alone says the same again. And a yes is one to what the author was told of.
+        await save.click();
+        await expect(there).toBeHidden();
+        await expect(there).toHaveText('Theirs');
+        await savedFrom(other, 'Theirs, later');
+        await mine.click();
+        await expect(there).toHaveText('Theirs, later');
+        await expect.poll(state).toBe(HELD);
+
+        // Nor is it one to the next save, when its own is refused for another reason.
+        await write(page, '');
+        await mine.click();
+        await expect(notice).toHaveText('Fill in the field “Текст”.');
+        await write(page, '<div>Mine</div>');
+        await save.click();
+        await expect(there).toHaveText('Theirs, later');
+        await expect.poll(state).toBe(HELD);
+
+        // Pressed again for what was typed meanwhile, that goes too, though the button is gone by then.
+        const answer = await held(page, '**/os/app/cms/save', (route) => route.continue());
+        await mine.click();
+        await title.fill('My title, longer');
+        await mine.click();
+        await expect.poll(state).toBe(GOING);
+        await answer();
+        await answer();
+        await expect(notice).toHaveText('Saved.');
+        await expect.poll(state).toBe('Saved');
+        await page.unroute('**/os/app/cms/save');
+
+        // From then on it is this page the record was saved from last.
+        await title.fill('My second title');
+        await Promise.all([page.waitForResponse('**/os/app/cms/save'), save.click()]);
+        await expect.poll(state).toBe('Saved');
+        await open(page, ref);
+        await expect(title).toHaveValue('My second title');
+        await expect(text).toHaveText('Mine');
+    });
+
+    /**
+     * The next save of `page` is stored, and before the record is looked at for the answer the `other` page has stored
+     * its own too: what comes back is a page of the record as it is then, with the marks of what was stored from here.
+     * One field it does not have, as where the metadata could not be read again. It waits for the function given back.
+     */
+    async function overtaken(page: Page, other: Page, ref: string, theirs: () => Promise<void>): Promise<() => Promise<void>> {
+        await parts(page).notice.evaluate((el) => el.remove()); // what an earlier save said
+        const release = await held(page, '**/os/app/cms/save', async (route) => {
+            const own = / data-own="[^"]+"/.exec(await (await route.fetch()).text())![0];
+            await open(other, ref);
+            await theirs();
+            await Promise.all([other.waitForResponse('**/os/app/cms/save'), parts(other).save.click()]);
+            await expect.poll(parts(other).state).toBe('Saved');
+            const now = await (await page.request.get(editorOf(ref))).text();
+            await route.fulfill({
+                contentType: 'text/html; charset=UTF-8',
+                body: now.replace(/(name="_shown" value="[^"]*")/, `$1${own}`).replace(' name="seo[title]"', '').replace('</header>', '$&<p class="notice notice--ok">Saved.</p>'),
+            });
+        });
+
+        return async () => {
+            await release();
+            await expect(parts(page).notice).toHaveText('Saved.');
+            await page.unroute('**/os/app/cms/save');
+        };
+    }
+
+    test('is news also when it came in between a save and its answer, and this page was typed on', async ({ page, context }) => {
+        const ref = 'demo:article:e2e-overtaken';
+        await stored(page, ref);
+        const other = await context.newPage();
+        const { title, text, save, notice, state } = parts(page);
+        const answer = await overtaken(page, other, ref, () => write(other, '<div>Theirs</div>'));
+        await write(page, '<div>Mine</div>');
+        await save.click();
+        await title.fill('My title');
+        await answer();
+        await expect.poll(state).toBe(HELD);
+        await expect(text).toHaveText('Mine');
+
+        await save.click();
+        await expect(notice).toContainText(CHANGED);
+        await expect(asked(page).there).toHaveText('Theirs');
+        await expect(title).toHaveValue('My title');
+        await expect(text).toHaveText('Mine');
+        await expect.poll(state).toBe(HELD);
+        await open(other, ref);
+        await expect(parts(other).text).toHaveText('Theirs');
+        await expect(parts(other).title).toHaveValue('Old title');
+    });
+
+    test('is on this page too when it is in a field that was left alone here', async ({ page, context }) => {
+        const ref = 'demo:article:e2e-overtaken-day';
+        await stored(page, ref);
+        const other = await context.newPage();
+        const { title, text, save, notice, state } = parts(page);
+        const day = (at: Page) => at.locator('input[type="date"]').first();
+        const choose = (at: Page, value: string) => day(at).evaluate((el: HTMLInputElement, chosen) => {
+            el.value = chosen;
+            el.dispatchEvent(new Event('input', { bubbles: true }));
+        }, value);
+        const [theirs, later] = (await day(page).inputValue()) === '2026-12-24' ? ['2026-12-22', '2026-12-23'] : ['2026-12-24', '2026-12-25'];
+        const answer = await overtaken(page, other, ref, () => choose(other, theirs));
+        await title.fill('My title');
+        await save.click();
+        await title.fill('My title, longer');
+        await answer();
+        await expect.poll(state).toBe(HELD);
+        await expect(title).toHaveValue('My title, longer');
+        await expect(day(page)).toHaveValue(theirs);
+        await expect(page.locator('[name="seo[title]"]')).toHaveValue('');
+
+        // Seen here, it may be changed as any other.
+        await choose(page, later);
+        await Promise.all([page.waitForResponse('**/os/app/cms/save'), save.click()]);
+        await expect.poll(state).toBe('Saved');
+        await expect(notice).toHaveText('Saved.');
+        await open(page, ref);
+        await expect(title).toHaveValue('My title, longer');
+        await expect(text).toHaveText('Old text');
+        await expect(day(page)).toHaveValue(later);
+    });
+
+    test('is gone over when the author said so while a picture was on its way', async ({ page, context }) => {
+        const ref = 'demo:article:e2e-older-page-picture';
+        await stored(page, ref);
+        const other = await context.newPage();
+        await open(other, ref);
+        await savedFrom(other, 'Theirs');
+
+        const { title, text, save, notice, state } = parts(page);
+        await title.fill('My title');
+        await save.click();
+        await expect(notice).toContainText(CHANGED);
+        const { mine } = asked(page);
+        let came = '{"assetId":"","error":"No room."}';
+        const arrive = await held(page, '**/os/app/cms/media', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: came }));
+        await pick(page, 'image/png');
+        await mine.click();
+        await expect.poll(state).toBe(GOING);
+        await arrive();
+        await expect(page.locator('.cover__err')).toHaveText('No room.');
+        await expect.poll(state).toBe(HELD);
+
+        // That yes went with the picture. Save asks again.
+        await Promise.all([page.waitForResponse('**/os/app/cms/save'), save.click()]);
+        await expect(notice).toContainText(CHANGED);
+        await expect.poll(state).toBe(HELD);
+        came = '{"assetId":"e2e-picture","url":"/e2e-picture.png"}';
+        await pick(page, 'image/png');
+        await mine.click();
+        await expect.poll(state).toBe(GOING);
+        await arrive();
+        await expect(notice).toHaveText('Saved.');
+        await expect.poll(state).toBe('Saved');
+        await open(page, ref);
+        await expect(title).toHaveValue('My title');
+        await expect(text).toHaveText('Old text');
+    });
+
+    test('is no question of a page, nor of an answer, that does not say what the text is based on', async ({ page }) => {
+        const { title, save, notice, state } = parts(page);
+        const says = 'input[name="_shown"]';
+        await stored(page, 'demo:article:e2e-older-server');
+        await page.route('**/os/app/cms/save', async (route) => {
+            const response = await route.fetch();
+            await route.fulfill({ response, body: (await response.text()).replace(/<input[^>]* name="_shown"[^>]*>/, '') });
+        }, { times: 1 });
+        const next = async (words: string): Promise<void> => {
+            await title.fill(words);
+            await Promise.all([page.waitForResponse('**/os/app/cms/save'), save.click()]);
+            await expect.poll(state).toBe('Saved');
+            await expect(notice).toHaveText('Saved.');
+        };
+        await next('Second title');
+        await next('Third title');
+        await page.locator(says).evaluate((el) => el.remove());
+        await next('Fourth title');
+        await expect(page.locator(says)).toHaveCount(0);
+    });
+
+    test('is saved over by nobody where the browser does not say which button was pressed, and what was typed goes', async ({ page }) => {
+        await stored(page, 'demo:article:e2e-older-browser');
+        const { title, notice, state } = parts(page);
+        const submit = () => page.locator('form').evaluate((form: HTMLFormElement) => form.requestSubmit());
+        const answer = await held(page, '**/os/app/cms/save', (route) => route.continue());
+        await title.fill('My title');
+        await submit();
+        await title.fill('My title, longer');
+        await submit();
+        await expect.poll(state).toBe(GOING);
+        await answer();
+        await answer();
+        await expect(notice).toHaveText('Saved.');
+        await expect.poll(state).toBe('Saved');
+    });
+
+    test('is told of by the page alone too, before its script has come', async ({ page, context }) => {
+        const ref = 'demo:article:e2e-older-page-no-script';
+        await stored(page, ref);
+        await page.route('**/js/content-shell.js*', (route) => route.abort());
+        await open(page, ref);
+        const other = await context.newPage();
+        await open(other, ref);
+        await savedFrom(other, 'Theirs');
+
+        const { title, text, save, notice } = parts(page);
+        const { there, mine } = asked(page);
+        await title.fill('My title');
+        await Promise.all([page.waitForNavigation(), save.click()]);
+        await expect(notice).toContainText(CHANGED);
+        await expect(there).toHaveText('Theirs');
+        await Promise.all([page.waitForNavigation(), mine.click()]);
+        await expect(notice).toHaveText('Saved.');
+        await expect(title).toHaveValue('My title');
+        await expect(text).toHaveText('Old text');
     });
 });

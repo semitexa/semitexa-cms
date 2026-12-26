@@ -59,6 +59,16 @@ final class SeoStore
         return $this->find(trim($ref))?->getSeo() ?? new ContentSeo(ref: trim($ref));
     }
 
+    /** The same, or null when it cannot be read: an installation without the table still has pages to edit. */
+    public function tryGet(string $ref): ?ContentSeo
+    {
+        try {
+            return $this->get($ref);
+        } catch (\Throwable) {
+            return null;
+        }
+    }
+
     /**
      * Park a page, or push its deadline out.
      *

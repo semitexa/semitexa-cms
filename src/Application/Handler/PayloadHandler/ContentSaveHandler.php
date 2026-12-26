@@ -8,12 +8,15 @@ use Semitexa\Cms\Application\Payload\Request\ContentSavePayload;
 use Semitexa\Cms\Application\Service\ContentAnswerPage;
 use Semitexa\Cms\Application\Service\ContentEditorPage;
 use Semitexa\Cms\Application\Service\ContentHtmlSanitizer;
+use Semitexa\Cms\Application\Service\ContentMeanwhile;
 use Semitexa\Cms\Application\Service\ContentSurfaceRegistry;
 use Semitexa\Cms\Application\Service\SeoDrain;
 use Semitexa\Cms\Application\Service\SeoStore;
 use Semitexa\Cms\Application\Service\TranslationQueue;
 use Semitexa\Cms\Domain\Model\ContentDraft;
 use Semitexa\Cms\Domain\Model\ContentField;
+use Semitexa\Cms\Domain\Model\ContentMarks;
+use Semitexa\Cms\Domain\Model\ContentSeo;
 use Semitexa\Core\Attribute\AsPayloadHandler;
 use Semitexa\Core\Attribute\InjectAsMutable;
 use Semitexa\Core\Attribute\InjectAsReadonly;
@@ -108,6 +111,8 @@ final class ContentSaveHandler implements TypedHandlerInterface
         // exist.
         $contentSaved = false;
         $values = $submitted;
+        $meanwhile = null;
+        $mySeo = null;
 
         try {
             if ($error === null) {
@@ -125,6 +130,22 @@ final class ContentSaveHandler implements TypedHandlerInterface
                 $error = self::missingRequired($before, $clean->values);
             }
 
+            // What somebody else saved since this page was made, where this save would take it back. The check and the
+            // write are two steps, on a store only the module knows: two saves in the same instant both pass.
+            if ($error === null && isset($clean)) {
+                // Where they cannot be read the text still goes, and what was sent of them stays on the page.
+                $theirSeo = $this->metadata($before->ref);
+                $mySeo = $theirSeo?->withAuthored($theirSeo->editorSubmission($seo));
+                $meanwhile = ContentMeanwhile::between(
+                    ContentMarks::read($payload->over()),
+                    $before,
+                    $theirSeo,
+                    ContentMarks::of($before->withValues($submitted), $mySeo),
+                    ContentMarks::of($before->withValues($clean->values), $mySeo),
+                );
+                $error = $meanwhile?->said();
+            }
+
             if ($error === null && isset($clean)) {
                 $editor->save($ref, $clean->values);
                 $contentSaved = true;
@@ -134,7 +155,7 @@ final class ContentSaveHandler implements TypedHandlerInterface
                 // «Saved.» is discovered by reopening it, which is the
                 // worst moment and the wrong person to discover it.
                 $warning = $clean->notice(CmsText::t(...));
-                $this->saveSeo($ref, $editor->editorId(), $seo);
+                $this->saveSeo($ref, $editor->editorId(), $seo, $mySeo !== null);
                 $seo = [];
                 $this->queueTranslation($ref, $editor->editorId());
                 $saved = $editor->load($ref);
@@ -170,6 +191,14 @@ final class ContentSaveHandler implements TypedHandlerInterface
         // Stored by a module that then keeps it under another ref, it is what was stored.
         $draft = ($contentSaved ? $editor->load($ref) : null) ?? $before->withValues($values);
 
+        // What the next save is compared with. Of the metadata the page itself says which it shows.
+        [$shown, $own] = [$payload->shown(), ''];
+        if ($contentSaved) {
+            $knew = ContentMarks::read($payload->over());
+            $shown = ContentMarks::of($draft, null)->with($knew)->toString();
+            $own = ContentMarks::of($before->withValues(self::asWritten($values, $draft)), $seo === [] ? $mySeo : null)->with($knew)->toString();
+        }
+
         return $this->html($resource, $this->page->render(
             $draft,
             $this->csrfToken(),
@@ -177,7 +206,42 @@ final class ContentSaveHandler implements TypedHandlerInterface
             $error,
             $warning,
             $seo,
+            $shown,
+            $meanwhile?->choice($this->sanitizer) ?? '',
+            $own,
         ));
+    }
+
+    /**
+     * What was sent, as the record has it where that is only the module's own way to write the same: its spaces, and
+     * in a field of HTML what a cleaning adds to a tag. Elsewhere a tag is what somebody typed, or a part of a document
+     * of blocks. Taken for a text from another page, it would have the author asked about their own words. Nothing else
+     * is forgiven: one question too many costs less than a change that nobody hears of.
+     *
+     * @param array<string, string> $values
+     * @return array<string, string>
+     */
+    private static function asWritten(array $values, ContentDraft $stored): array
+    {
+        $spaces = static fn (string $value): string => trim(preg_replace(['/>\s+</u', '/\s+/u'], ['><', ' '], $value) ?? $value);
+        $tags = static fn (string $value): string => $spaces(preg_replace_callback(
+            '/<\w[^>]*>/u',
+            static fn (array $tag): string => (string) preg_replace('/\s(?:rel|target|loading|decoding)="[^"]*"|\s*\/(?=>$)/u', '', $tag[0]),
+            $value,
+        ) ?? $value);
+        foreach ($stored->fields as $field) {
+            $bare = $field->kind === ContentField::HTML ? $tags : $spaces;
+            if (isset($values[$field->name]) && $bare($values[$field->name]) === $bare($field->value)) {
+                $values[$field->name] = $field->value;
+            }
+        }
+
+        return $values;
+    }
+
+    private function metadata(string $ref): ?ContentSeo
+    {
+        return isset($this->seo) ? $this->seo->tryGet($ref) : null;
     }
 
     /**
@@ -251,11 +315,15 @@ final class ContentSaveHandler implements TypedHandlerInterface
      * editor that never offered the fields is not an author clearing them.
      *
      * @param array<string, string> $values
+     * @param bool $compared with what is there: else they might take back what was saved from another page
      */
-    private function saveSeo(string $ref, string $editorId, array $values): void
+    private function saveSeo(string $ref, string $editorId, array $values, bool $compared): void
     {
         if ($values === [] || !isset($this->seo)) {
             return;
+        }
+        if (!$compared) {
+            throw new \RuntimeException("The search metadata of {$ref} could not be read.");
         }
 
         // Through the record, because a blank box means different things

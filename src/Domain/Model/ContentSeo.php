@@ -71,6 +71,15 @@ final readonly class ContentSeo
         return in_array($field, $this->authored, true);
     }
 
+    /** What the editor's box for a field holds. What a generator wrote is only suggested there: the box is empty. */
+    public function typed(string $field): string
+    {
+        $offered = in_array($field, self::EDITOR_FIELDS, true)
+            && ($this->isAuthored($field) || !in_array($field, self::GENERATED_FIELDS, true));
+
+        return $offered ? $this->{$field} : '';
+    }
+
     /** True when nothing has been written yet — the page has no meta at all. */
     public function isEmpty(): bool
     {
