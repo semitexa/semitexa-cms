@@ -119,6 +119,7 @@
 
   /** `by` is Save, or the button of a notice: that one is for this save alone, and has the last word as in a posted form. */
   function save(by) {
+    form.dispatchEvent(new Event('cms:save', { bubbles: true }));
     var fields = new URLSearchParams();
     // The lines end as a posted form ends them.
     new FormData(form).forEach(function (value, name) { fields.append(name, value.replace(/\r\n|\r|\n/g, '\r\n')); });
@@ -150,6 +151,12 @@
         say(theirs ? theirs.querySelector('.notice') : notice(whyNot(answer.status)));
         if (theirs && !theirs.hasAttribute('data-unsaved')) {
           sent = false;
+          // A block that could not be sent is on this page alone, and says why (content-blocks.js).
+          if (form.querySelector('[data-block-why][data-true]')) {
+            dirty = true;
+            form.querySelector('.notice').className = 'notice notice--warn';
+            form.querySelector('.notice').append(' ' + t('save.but_image', 'An image block that has no image was not saved: choose one for it, or remove the block.'));
+          }
           stored(theirs, page.title);
         } else {
           // Refused, or as unsaved as it was. And the author reads why before it goes again.
@@ -332,6 +339,12 @@
     if (failed) { wanted = null; }
     goOn();
   }
+  // A block that waits for its image is not short of one (content-blocks.js).
+  function uploading(cover, by) {
+    cover.__uploads = (cover.__uploads || 0) + by;
+    cover.toggleAttribute('data-uploading', cover.__uploads > 0);
+    cover.dispatchEvent(new Event('cms:uploading', { bubbles: true }));
+  }
   form.addEventListener('cms:upload', function (event) { uploads(event.detail.by, event.detail.failed); });
 
   function bumpGeneration(cover) {
@@ -355,7 +368,8 @@
     var pick = cover.querySelector('.cover__pick');
     var has = !!assetId;
 
-    if (hidden) { hidden.value = assetId; }
+    // Said as a change: a block writes the page of it, and stops asking for an image (content-blocks.js).
+    if (hidden) { hidden.value = assetId; hidden.dispatchEvent(new Event('change', { bubbles: true })); }
     if (img) { img.hidden = !has; if (has && url) { img.src = url; } }
     if (empty) { empty.hidden = has; }
     if (clear) { clear.hidden = !has; }
@@ -399,6 +413,7 @@
     var generation = bumpGeneration(cover);
     var limit = new AbortController();
     var timer = setTimeout(function () { limit.abort(); }, UPLOAD_TIMEOUT_MS);
+    uploading(cover, 1);
     uploads(1);
 
     fetch(UPLOAD_URL, { method: 'POST', body: data, headers: { 'Accept': 'application/json' }, signal: limit.signal })
@@ -421,7 +436,7 @@
           : t('image.save_failed', 'Could not save the image.'));
         return true;
       })
-      .then(function (failed) { clearTimeout(timer); uploads(-1, failed); });
+      .then(function (failed) { clearTimeout(timer); uploading(cover, -1); uploads(-1, failed); });
   });
 
   form.addEventListener('click', function (event) {

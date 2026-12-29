@@ -175,6 +175,82 @@ test.describe('what was typed and not stored', () => {
         }
     });
 
+    test('is a description whose block has no image to be stored with', async ({ page }) => {
+        const ref = 'demo:page:e2e-no-image';
+        const { title, save, notice, state } = parts(page);
+        const blocks = page.locator('[data-block]');
+        const why = blocks.locator('[data-block-why]');
+        const image = page.locator('[data-block-add="image"]');
+        const but = 'Saved. An image block that has no image was not saved: choose one for it, or remove the block.';
+        const saves = sentBy(page);
+        let refused = false;
+        const arrive = await held(page, '**/os/app/cms/media', (route) => refused
+            ? route.fulfill({ status: 422, contentType: 'application/json', body: '{"error":"Too large."}' })
+            : route.fulfill({ status: 200, contentType: 'application/json', body: '{"assetId":"e2e-picture","url":"/e2e-picture.png"}' }));
+        await open(page, ref);
+        while (await blocks.count() > 0) await blocks.first().locator('[data-block-remove]').click();
+        await title.fill('Goes on');
+
+        // Nothing in it is nothing to lose.
+        await image.click();
+        await save.click();
+        await expect(notice).toHaveText('Saved.');
+        await expect.poll(state).toBe('Saved');
+
+        await blocks.locator('[data-block-alt]').fill('The front of the museum');
+        await blocks.locator('[data-block-alt]').blur();
+        await expect(why, 'it is still being filled in').toBeHidden();
+        await save.click();
+        await expect(why).toHaveText('This block is not saved: it has no image. Choose one, or remove the block.');
+        await expect(notice).toHaveText(but);
+        await expect(notice).toHaveClass('notice notice--warn');
+        await expect.poll(state).toBe(HELD);
+        expect(saves.at(-1)).toMatchObject({ title: 'Goes on', body: '' });
+
+        await blocks.locator('[data-block-alt]').fill('The front of the museum in 1912');
+        await blocks.locator('[data-block-alt]').blur();
+        await expect(why, 'it is as true as before').toBeVisible();
+
+        // Not while an image is on its way to it, and again when that one did not come.
+        refused = true;
+        await pick(page, 'image/png');
+        await expect(why).toBeHidden();
+        await blocks.locator('[data-block-alt]').fill('The front of the museum');
+        await blocks.locator('[data-block-alt]').blur();
+        await expect(why).toBeHidden();
+        await arrive();
+        await expect(blocks.locator('.cover__err')).toHaveText('Too large.');
+        await expect(why).toBeVisible();
+        refused = false;
+
+        // Pressed while the image is on its way, Save waits for it, and nothing is missing.
+        await blocks.locator('[data-block-alt]').fill('');
+        await blocks.locator('[data-block-alt]').blur();
+        await expect(why).toBeHidden();
+        await blocks.locator('[data-block-alt]').fill('The front of the museum');
+        await pick(page, 'image/png');
+        await save.click();
+        await expect.poll(state).toBe(GOING);
+        await expect(why).toBeHidden();
+        await arrive();
+        await expect(notice).toHaveText('Saved.');
+        await expect.poll(state).toBe('Saved');
+        expect(saves.at(-1)!.body).toContain('The front of the museum');
+
+        // Taken off again, and put back: the block stops saying it then, and not at the next save.
+        await blocks.locator('.cover__clear').click();
+        await save.click();
+        await expect(why).toBeVisible();
+        await expect(notice).toHaveText(but);
+        await pick(page, 'image/png');
+        await arrive();
+        await expect(why).toBeHidden();
+        await blocks.locator('[data-block-remove]').click();
+        await save.click();
+        await expect(notice).toHaveText('Saved.');
+        await expect.poll(state).toBe('Saved');
+    });
+
     test('is still in the editor when something else answers than the editor, which says why', async ({ page }) => {
         await page.clock.install();
         await stored(page, 'demo:article:e2e-no-answer');

@@ -201,6 +201,19 @@ final class ContentEditorBlocksFieldTest extends TestCase
         self::assertStringContainsString('Description for people who cannot see the image', $html);
     }
 
+    /** Whether it is said is the page's own script's to decide (tests/E2E/unsaved-text.spec.ts). */
+    #[Test]
+    public function a_picture_block_has_the_words_for_a_save_without_a_picture_and_a_passage_does_not(): void
+    {
+        $why = '<p class="block__why" data-block-why role="alert" hidden>This block is not saved: it has no image. Choose one, or remove the block.</p>';
+        $codec = new ContentBlockCodec();
+
+        self::assertSame(1, substr_count($this->liveBlocks($this->render($codec->encode([ContentBlock::image('asset-42', 'Фасад')]))), $why));
+        $passage = $this->liveBlocks($this->render($codec->encode([ContentBlock::text('<div>Text</div>')])));
+        self::assertStringContainsString('data-block-kind="text"', $passage);
+        self::assertStringNotContainsString('data-block-why', $passage);
+    }
+
     #[Test]
     public function a_page_written_before_this_format_opens_as_one_passage(): void
     {

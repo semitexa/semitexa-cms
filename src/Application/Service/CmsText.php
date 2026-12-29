@@ -112,6 +112,7 @@ final class CmsText
             'save.gone' => self::t('js.save.gone', [], 'Not saved: there is no such record any more. The text is still on this page: copy it.'),
             'save.refused' => self::t('js.save.refused', [], 'Not saved ({{status}}). The text is still on this page: try again, or copy it.'),
             'save.no_answer' => self::t('js.save.no_answer', [], 'The site gave no proper answer, so this text may not be saved. It is still on this page: check your connection and press Save again.'),
+            'save.but_image' => self::t('js.save.but_image', [], 'An image block that has no image was not saved: choose one for it, or remove the block.'),
             'image.replace' => self::t('image.replace', [], 'Replace'),
             'image.choose' => self::t('image.choose', [], 'Choose image'),
             'image.only_images' => self::t('js.image.only_images', [], 'Only images can be added: JPEG, PNG or WebP.'),
