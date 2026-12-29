@@ -183,8 +183,10 @@ test.describe('what was typed and not stored', () => {
         const image = page.locator('[data-block-add="image"]');
         const but = 'Saved. An image block that has no image was not saved: choose one for it, or remove the block.';
         const saves = sentBy(page);
-        const arrive = await held(page, '**/os/app/cms/media', (route) =>
-            route.fulfill({ status: 200, contentType: 'application/json', body: '{"assetId":"e2e-picture","url":"/e2e-picture.png"}' }));
+        let refused = false;
+        const arrive = await held(page, '**/os/app/cms/media', (route) => refused
+            ? route.fulfill({ status: 422, contentType: 'application/json', body: '{"error":"Too large."}' })
+            : route.fulfill({ status: 200, contentType: 'application/json', body: '{"assetId":"e2e-picture","url":"/e2e-picture.png"}' }));
         await open(page, ref);
         while (await blocks.count() > 0) await blocks.first().locator('[data-block-remove]').click();
         await title.fill('Goes on');
@@ -208,6 +210,18 @@ test.describe('what was typed and not stored', () => {
         await blocks.locator('[data-block-alt]').fill('The front of the museum in 1912');
         await blocks.locator('[data-block-alt]').blur();
         await expect(why, 'it is as true as before').toBeVisible();
+
+        // Not while an image is on its way to it, and again when that one did not come.
+        refused = true;
+        await pick(page, 'image/png');
+        await expect(why).toBeHidden();
+        await blocks.locator('[data-block-alt]').fill('The front of the museum');
+        await blocks.locator('[data-block-alt]').blur();
+        await expect(why).toBeHidden();
+        await arrive();
+        await expect(blocks.locator('.cover__err')).toHaveText('Too large.');
+        await expect(why).toBeVisible();
+        refused = false;
 
         // Pressed while the image is on its way, Save waits for it, and nothing is missing.
         await blocks.locator('[data-block-alt]').fill('');

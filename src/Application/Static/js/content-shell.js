@@ -152,7 +152,7 @@
         if (theirs && !theirs.hasAttribute('data-unsaved')) {
           sent = false;
           // A block that could not be sent is on this page alone, and says why (content-blocks.js).
-          if (form.querySelector('[data-block-why]:not([hidden])')) {
+          if (form.querySelector('[data-block-why][data-true]')) {
             dirty = true;
             form.querySelector('.notice').className = 'notice notice--warn';
             form.querySelector('.notice').append(' ' + t('save.but_image', 'An image block that has no image was not saved: choose one for it, or remove the block.'));
@@ -339,6 +339,12 @@
     if (failed) { wanted = null; }
     goOn();
   }
+  // A block that waits for its image is not short of one (content-blocks.js).
+  function uploading(cover, by) {
+    cover.__uploads = (cover.__uploads || 0) + by;
+    cover.toggleAttribute('data-uploading', cover.__uploads > 0);
+    cover.dispatchEvent(new Event('cms:uploading', { bubbles: true }));
+  }
   form.addEventListener('cms:upload', function (event) { uploads(event.detail.by, event.detail.failed); });
 
   function bumpGeneration(cover) {
@@ -407,6 +413,7 @@
     var generation = bumpGeneration(cover);
     var limit = new AbortController();
     var timer = setTimeout(function () { limit.abort(); }, UPLOAD_TIMEOUT_MS);
+    uploading(cover, 1);
     uploads(1);
 
     fetch(UPLOAD_URL, { method: 'POST', body: data, headers: { 'Accept': 'application/json' }, signal: limit.signal })
@@ -429,7 +436,7 @@
           : t('image.save_failed', 'Could not save the image.'));
         return true;
       })
-      .then(function (failed) { clearTimeout(timer); uploads(-1, failed); });
+      .then(function (failed) { clearTimeout(timer); uploading(cover, -1); uploads(-1, failed); });
   });
 
   form.addEventListener('click', function (event) {

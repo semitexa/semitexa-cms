@@ -66,13 +66,15 @@
   /**
    * A description with no image is work of the author's, and there is no figure to store it with: the page is stored
    * without the block. The block says so from the moment the page is sent, not while it is being filled in, and for as
-   * long as it is true. The page holds something unsaved until then (content-shell.js).
+   * long as it is true, but for the time an image is on its way to it. The page holds something unsaved until then
+   * (content-shell.js).
    */
   function sayWhatStays(article, block, saving) {
     var why = article.querySelector('[data-block-why]');
     if (!why) return;
     var stays = block.payload === '' && (block.alt || '').trim() !== '';
-    why.hidden = !(stays && (saving || !why.hidden));
+    why.toggleAttribute('data-true', stays && (saving || why.hasAttribute('data-true')));
+    why.hidden = !why.hasAttribute('data-true') || article.querySelector('[data-uploading]') !== null;
   }
 
   function collect(list, saving) {
@@ -216,6 +218,11 @@
     if (!form || !form.querySelectorAll) return;
     form.querySelectorAll('[data-blocks]').forEach(function (list) { collect(list); });
   }, true);
+
+  document.addEventListener('cms:uploading', function (event) {
+    var article = event.target.closest('[data-block]');
+    if (article) sayWhatStays(article, readBlock(article), false);
+  });
 
   // Sent at last: pressed over an upload, Save waits for the image, and the block is not short of one yet.
   document.addEventListener('cms:save', function (event) {
