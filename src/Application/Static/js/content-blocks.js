@@ -87,15 +87,6 @@
     if (!field) field = document.getElementById(name);
     if (!field) return;
 
-    // An UNREADABLE document the server chose to preserve is left alone.
-    //
-    // When the codec cannot read a block it hands back the whole document as
-    // one text block, so the author still sees something and nothing is lost.
-    // Submitting re-serialised that text block as a fresh v1 document whose
-    // payload is the original's own bytes — so saving a TITLE was enough to
-    // destroy a page this side never understood. Untouched means untouched.
-    if (field.dataset.blocksOpaque === '1') return;
-
     var blocks = blocksIn(list).map(function (article) {
       var block = readBlock(article);
       sayWhatStays(article, block, saving === true);

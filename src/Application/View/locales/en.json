@@ -24,6 +24,8 @@
   "blocks.size.full": "Full width",
   "blocks.size.medium": "Medium",
   "blocks.size.small": "Small",
+  "blocks.stored": "Show what is stored",
+  "blocks.unreadable": "This text cannot be edited here: a newer version of the site wrote it, or it is damaged. It stays as it is. Everything else on this page can be changed and saved.",
   "choose.what": "What should open?",
   "choose.which": "Which of these should open?",
   "editor.appearance_note": "Color and font come from the design of the site — so every page looks the same, and changing the design changes them everywhere at once.",

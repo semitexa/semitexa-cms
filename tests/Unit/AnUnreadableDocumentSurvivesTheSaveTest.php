@@ -49,12 +49,18 @@ final class AnUnreadableDocumentSurvivesTheSaveTest extends TestCase
         );
     }
 
+    /** What an author did in an editor over it was dropped by the save, and the page said Saved. */
     #[Test]
-    public function theEditorMarksTheFieldOpaqueSoTheClientLeavesItAlone(): void
+    public function thePageHasNoEditorOverItAndSendsItBackAsItIs(): void
     {
-        $html = (new ContentBlocksControl())->render('body', self::FROM_A_NEWER_CONSOLE, '', 0, self::picker());
+        // verify:accept-test-change the mark for the script is gone with the editor it kept from writing: there is nothing to edit now
+        $newer = str_replace('Hi', 'Hi & </textarea><script>x()</script>', self::FROM_A_NEWER_CONSOLE);
+        $page = \Dom\HTMLDocument::createFromString((new ContentBlocksControl())->render('body', $newer, ' required', 0, self::picker()), LIBXML_NOERROR);
 
-        self::assertStringContainsString('data-blocks-opaque="1"', $html);
+        self::assertSame($newer, $page->querySelector('input[name="body"]')?->getAttribute('value'));
+        self::assertStringContainsString('cannot be edited here', $page->querySelector('.blocks__kept')->textContent ?? '');
+        self::assertSame($newer, $page->querySelector('.blocks__stored')?->textContent, 'shown as text');
+        self::assertCount(0, $page->querySelectorAll('trix-editor, template, button, select, script, [data-blocks], [data-block]'));
     }
 
     #[Test]
@@ -70,10 +76,9 @@ final class AnUnreadableDocumentSurvivesTheSaveTest extends TestCase
         self::assertFalse((new ContentBlockCodec())->isUnreadableDocument($readable));
         self::assertStringNotContainsString('onclick', $out);
         self::assertStringContainsString('Hi', $out);
-        self::assertStringNotContainsString(
-            'data-blocks-opaque',
-            (new ContentBlocksControl())->render('body', $readable, '', 0, self::picker()),
-        );
+        $page = (new ContentBlocksControl())->render('body', $readable, '', 0, self::picker());
+        self::assertStringNotContainsString('data-blocks-kept', $page);
+        self::assertStringContainsString('data-blocks="', $page);
     }
 
     /** @return callable(string): string */

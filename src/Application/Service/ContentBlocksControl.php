@@ -53,6 +53,8 @@ final class ContentBlocksControl
         }
         .block__acts { display: flex; gap: 6px; margin-left: auto; }
         .block__acts .ghost { min-width: 36px; }
+        .blocks__kept { margin: 0 0 10px; }
+        .blocks__stored { margin: 10px 0 0; max-height: 16rem; overflow: auto; font-size: 13px; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--os-text-3); }
         .blocks__add { display: flex; gap: 8px; margin: 16px 0; }
         CSS;
 
@@ -64,14 +66,9 @@ final class ContentBlocksControl
 
         $codec = new ContentBlockCodec();
 
-        // A document this version cannot read is marked OPAQUE for the client.
-        //
-        // decode() hands such a value back as one text block so the author
-        // still sees it, and the editor would otherwise re-serialise that on
-        // the next submit — writing the document's own bytes into a fresh v1
-        // text block and losing whatever a newer console had written. The flag
-        // tells the client to leave the field exactly as it was given.
-        $opaque = $codec->isUnreadableDocument($value) ? ' data-blocks-opaque="1"' : '';
+        if ($codec->isUnreadableDocument($value)) {
+            return $this->kept($escapedName, $value);
+        }
 
         $blocks = '';
         foreach ($codec->decode($value) as $index => $block) {
@@ -86,7 +83,7 @@ final class ContentBlocksControl
         // scopes the <template> lookup, which had the same reach.
         return '<div class="blocks-field">'
             . '<input id="' . $id . '" type="hidden" name="' . $escapedName . '"'
-            . ' value="' . $this->escape($value) . '"' . $required . $opaque . '>'
+            . ' value="' . $this->escape($value) . '"' . $required . '>'
             . '<div class="blocks" data-blocks="' . $id . '">' . $blocks . '</div>'
             . $this->templates($id, $picker)
             . '<div class="blocks__add">'
@@ -94,6 +91,23 @@ final class ContentBlocksControl
             . CmsText::html('blocks.add_text', [], '+ Text') . '</button>'
             . '<button type="button" class="ghost" data-block-add="image">'
             . CmsText::html('blocks.add_image', [], '+ Image') . '</button>'
+            . '</div>'
+            . '</div>';
+    }
+
+    /**
+     * A document this version cannot read: a newer console wrote it, or it is damaged. It goes back
+     * with the save byte for byte, and there is no editor over it. With one, whatever an author did
+     * was dropped by the save, and the page said Saved.
+     */
+    private function kept(string $escapedName, string $value): string
+    {
+        return '<div class="blocks-field">'
+            . '<input type="hidden" name="' . $escapedName . '" value="' . $this->escape($value) . '">'
+            . '<div class="block" data-blocks-kept>'
+            . '<p class="blocks__kept">' . CmsText::html('blocks.unreadable', [], 'This text cannot be edited here: a newer version of the site wrote it, or it is damaged. It stays as it is. Everything else on this page can be changed and saved.') . '</p>'
+            . '<details><summary>' . CmsText::html('blocks.stored', [], 'Show what is stored') . '</summary>'
+            . '<pre class="blocks__stored">' . $this->escape($value) . '</pre></details>'
             . '</div>'
             . '</div>';
     }
