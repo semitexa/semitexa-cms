@@ -159,7 +159,7 @@ final class ContentBlocksControl
                 . '<p class="block__why" data-block-why role="alert" hidden>'
                 . CmsText::html('blocks.no_image', [], 'This block is not saved: it has no image. Choose one, or remove the block.') . '</p>';
 
-        $more = $block->more === [] ? '' : ' data-block-more="' . $this->escape((string) json_encode($block->more, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES)) . '"';
+        $more = $block->more === [] ? '' : ' data-block-more="' . $this->escape((string) json_encode($block->more, ContentBlockCodec::WRITTEN)) . '"';
         $asStored = static function (string $choice) use ($block): bool {
             $beyond = $block->more['layout'] ?? null;
 

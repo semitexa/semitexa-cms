@@ -126,6 +126,7 @@ final class AnUnreadableDocumentSurvivesTheSaveTest extends TestCase
     #[TestWith(['"wide"', ['', ''], '"wide"'])]
     #[TestWith(['3', ['', ''], '3'])]
     #[TestWith(['null', ['', ''], 'null'])]
+    #[TestWith(['{"align":"left","size":"full","ratio":1.0}', ['left', 'full'], '{"align":"left","size":"full","ratio":1.0}'])]
     #[TestWith(['["wide","tall"]', ['', ''], '["wide","tall"]'])]
     #[TestWith(['{"align":null,"size":"small"}', ['', 'small'], '{"align":null,"size":"small"}'])]
     #[TestWith(['{"align":"left","size":"full","7":"seven"}', ['left', 'full'], '{"align":"left","size":"full","7":"seven"}'])]
@@ -199,6 +200,20 @@ final class AnUnreadableDocumentSurvivesTheSaveTest extends TestCase
         self::assertFalse((new ContentBlockCodec())->isUnreadableDocument($empty));
         self::assertStringContainsString('data-block-add="text"', (new ContentBlocksControl())->render('body', $empty, '', 0, self::picker()));
         self::assertSame('', (new ContentHtmlSanitizer())->sanitizeValues(['body' => $empty], [], ['body'])->values['body']);
+    }
+
+    /** Stored as an empty page, it was nothing at all: the words of the page are where this version does not look (review of #36). */
+    #[Test]
+    #[TestWith(['"blocks":[],"areas":{"main":[{"kind":"text","payload":"Hi"}]}'])]
+    #[TestWith(['"blocks":{},"theme":"dark"'])]
+    #[TestWith(['"blocks":[{"kind":"text","payload":"<div>Hi</div>"},{"kind":"image","payload":"asset-42","ratio":1e400}]'])]
+    public function aDocumentThatCannotBeWrittenAgainIsKeptAsItIs(string $said): void
+    {
+        $value = '{"format":"semitexa.cms.blocks/v1",' . $said . '}';
+
+        self::assertTrue((new ContentBlockCodec())->isUnreadableDocument($value));
+        self::assertSame($value, (new ContentHtmlSanitizer())->sanitizeValues(['body' => $value], [], ['body'])->values['body']);
+        self::assertStringContainsString('cannot be edited here', (new ContentBlocksControl())->render('body', $value, '', 0, self::picker()));
     }
 
     #[Test]

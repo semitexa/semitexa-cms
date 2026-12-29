@@ -33,6 +33,9 @@ final class ContentBlockCodec
     /** Marks a value as this format. A value without it is content, not a document. */
     private const MARKER = 'semitexa.cms.blocks/v1';
 
+    /** `1.0` stays `1.0`: a value that this version does not know is written as it was read. */
+    public const WRITTEN = JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRESERVE_ZERO_FRACTION;
+
     /** @param list<ContentBlock> $blocks */
     public function encode(array $blocks): string
     {
@@ -51,7 +54,7 @@ final class ContentBlockCodec
         ];
 
         try {
-            return (string) json_encode($payload, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
+            return (string) json_encode($payload, self::WRITTEN | JSON_THROW_ON_ERROR);
         } catch (\JsonException) {
             // Encoding cannot be allowed to lose a page either. Falling back to
             // the text of the blocks keeps the author's words, which decode()
@@ -123,15 +126,17 @@ final class ContentBlockCodec
             // survived, saves for some unrelated reason, and the dropped block
             // is gone from storage for good. Preserving the value is the
             // promise this codec makes, and a partial read does not keep it.
-            if ($block === null) {
+            // A number past every range is read as infinite, and cannot be written again.
+            if ($block === null || json_encode($block->more) === false) {
                 return $this->asOneBlock($value);
             }
 
             $blocks[] = $block;
         }
 
-        // None: an empty page, with an editor to write on it.
-        return $blocks;
+        // None, and nothing else said: an empty page, with an editor to write on it. A newer version may keep what is on
+        // the page under another name, and an empty page is stored as nothing at all.
+        return $blocks === [] && array_diff_key($decoded, ['format' => 0, 'blocks' => 0]) !== [] ? $this->asOneBlock($value) : $blocks;
     }
 
     /**

@@ -213,10 +213,12 @@ test.describe('what was typed and not stored', () => {
     /** Review of #36: names every object has already, a number JavaScript rounds, and a layout that is no list of choices. */
     test('sends back what it does not know as it was written', async ({ page }) => {
         const ref = 'demo:page:e2e-names-and-numbers';
-        const beyond = '"sourceId":9007199254740993,"ratio":1.5,"7":"seven","toString":"label","__proto__":{"alt":{}}';
+        const beyond = '"sourceId":9007199254740993,"ratio":2.0,"7":"seven","toString":"label","__proto__":{"alt":{}}';
         const inside = '"constructor":"grid","width":12345678901234567';
         const block = (words: string, layout: string) => `{"kind":"text","payload":"<div>${words}</div>","layout":${layout},${beyond}}`;
-        const page1 = (first: string, second: string) => `{"format":"semitexa.cms.blocks/v1","blocks":[${first},${second}]}`;
+        // Nothing in it by the names known here, so it was taken for an empty block and left out.
+        const gallery = '{"kind":"image","payload":"","layout":{"align":"left","size":"full"},"alt":"The front","gallery":["asset-1"]}';
+        const page1 = (first: string, second: string) => `{"format":"semitexa.cms.blocks/v1","blocks":[${first},${second},${gallery}]}`;
         // The order of the names is nobody's to keep: only what stands under them.
         const said = (body: string) => JSON.parse(body, (_, value, context?: { source?: string }) => (typeof value === 'number' ? context?.source : value));
         const { save, notice, title } = parts(page);
@@ -239,6 +241,7 @@ test.describe('what was typed and not stored', () => {
         await expect.poll(() => sent.length).toBe(1);
         expect(said(sent[0].body)).toEqual(said(page1(block('One', `{"align":"right","size":"full",${inside}}`), block('Two', '"wide"'))));
         expect(sent[0].body).toContain('"__proto__":{"alt":{}}');
+        await expect(page.locator('[data-block-why]:visible'), 'nothing of it is left out').toHaveCount(0);
 
         await expect(notice).toHaveText('Saved.');
         await second.locator('[data-block-size]').selectOption('small');

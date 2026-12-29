@@ -49,6 +49,11 @@
     return Object.assign(Object.create(null), from);
   }
 
+  // A newer version may keep what is in the block under a name unknown here: with no words or image in it, it is not empty.
+  function holdsMore(article) {
+    return article.hasAttribute('data-block-more');
+  }
+
   function readBlock(article) {
     var kind = article.getAttribute('data-block-kind') === 'image' ? 'image' : 'text';
     var alignEl = article.querySelector('[data-block-align]');
@@ -108,7 +113,7 @@
   function sayWhatStays(article, block, saving) {
     var why = article.querySelector('[data-block-why]');
     if (!why) return;
-    var stays = block.payload === '' && (block.alt || '').trim() !== '';
+    var stays = block.payload === '' && (block.alt || '').trim() !== '' && !holdsMore(article);
     why.toggleAttribute('data-true', stays && (saving || why.hasAttribute('data-true')));
     why.hidden = !why.hasAttribute('data-true') || article.querySelector('[data-uploading]') !== null;
   }
@@ -126,8 +131,10 @@
     var blocks = blocksIn(list).map(function (article) {
       var block = readBlock(article);
       sayWhatStays(article, block, saving === true);
-      return block;
-    }).filter(function (block) {
+      return { article: article, block: block };
+    }).filter(function (read) {
+      var block = read.block;
+      if (holdsMore(read.article)) return true;
       // An empty passage is a gap nobody meant, and an image block with no
       // picture is a figure with nothing in it. Dropping them on collect keeps
       // the stored page clean without telling the author off mid-edit.
@@ -137,7 +144,7 @@
       // editor, and a lowercase-only test dropped that block — picture and
       // all — the first time anything else on the page was saved.
       return block.payload.replace(/<[^>]*>/g, '').trim() !== '' || /<img\b/i.test(block.payload);
-    });
+    }).map(function (read) { return read.block; });
 
     field.value = blocks.length === 0 ? '' : JSON.stringify({ format: FORMAT, blocks: blocks });
   }
