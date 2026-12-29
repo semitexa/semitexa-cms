@@ -175,6 +175,81 @@ test.describe('what was typed and not stored', () => {
         }
     });
 
+    /** tk-cms-newer-attributes-of-a-block-are-dropped: `justify` came back as `left`, and an attribute not at all. */
+    test('keeps what a newer version said of a block while its words are changed here', async ({ page }) => {
+        const ref = 'demo:page:e2e-newer-attributes';
+        const newer = { kind: 'text', payload: '<div>Hi</div>', layout: { align: 'justify', size: 'small', columns: 2 }, notes: {} };
+        const { save, notice, title } = parts(page);
+        await open(page, ref);
+        await title.fill('Newer');
+        await page.evaluate((text) => {
+            document.querySelector('[data-blocks]')?.removeAttribute('data-blocks');
+            document.querySelector<HTMLInputElement>('input[name="body"]')!.value = text;
+        }, JSON.stringify({ format: 'semitexa.cms.blocks/v1', blocks: [newer] }));
+        await save.click();
+        await expect(notice).toHaveText('Saved.');
+
+        await page.goto('about:blank');
+        await open(page, ref);
+        const align = page.locator('[data-block] [data-block-align]');
+        await expect(align.locator('option:checked')).toHaveText('As it is');
+        const sent = sentBy(page);
+        const blocks = (at: number): unknown => JSON.parse(sent[at].body).blocks;
+        await write(page, '<div>Changed here</div>');
+        await save.click();
+        await expect.poll(() => sent.length).toBe(1);
+        expect(blocks(0)).toEqual([{ ...newer, payload: '<div>Changed here</div>' }]);
+
+        await expect(notice).toHaveText('Saved.');
+        await expect(align.locator('option:checked')).toHaveText('As it is');
+        await align.selectOption('center');
+        await save.click();
+        await expect.poll(() => sent.length).toBe(2);
+        expect(blocks(1), 'the author chose another one, and that one only').toEqual([{
+            ...newer, payload: '<div>Changed here</div>', layout: { ...newer.layout, align: 'center' },
+        }]);
+    });
+
+    /** Review of #36: names every object has already, a number JavaScript rounds, and a layout that is no list of choices. */
+    test('sends back what it does not know as it was written', async ({ page }) => {
+        const ref = 'demo:page:e2e-names-and-numbers';
+        const beyond = '"sourceId":9007199254740993,"ratio":2.0,"7":"seven","toString":"label","__proto__":{"alt":{}}';
+        const inside = '"constructor":"grid","width":12345678901234567';
+        const block = (words: string, layout: string) => `{"kind":"text","payload":"<div>${words}</div>","layout":${layout},${beyond}}`;
+        // Nothing in it by the names known here, so it was taken for an empty block and left out.
+        const gallery = '{"kind":"image","payload":"","layout":{"align":"left","size":"full"},"alt":"The front","gallery":["asset-1"]}';
+        const page1 = (first: string, second: string) => `{"format":"semitexa.cms.blocks/v1","blocks":[${first},${second},${gallery}]}`;
+        // The order of the names is nobody's to keep: only what stands under them.
+        const said = (body: string) => JSON.parse(body, (_, value, context?: { source?: string }) => (typeof value === 'number' ? context?.source : value));
+        const { save, notice, title } = parts(page);
+        await open(page, ref);
+        await title.fill('Names');
+        await page.evaluate((text) => {
+            document.querySelector('[data-blocks]')?.removeAttribute('data-blocks');
+            document.querySelector<HTMLInputElement>('input[name="body"]')!.value = text;
+        }, page1(block('One', `{"align":"left","size":"full",${inside}}`), block('Two', '"wide"')));
+        await save.click();
+        await expect(notice).toHaveText('Saved.');
+
+        await page.goto('about:blank');
+        await open(page, ref);
+        const sent = sentBy(page);
+        const second = page.locator('[data-block]').nth(1);
+        await expect(second.locator('option:checked')).toHaveText(['As it is', 'As it is']);
+        await page.locator('[data-block]').first().locator('[data-block-align]').selectOption('right');
+        await save.click();
+        await expect.poll(() => sent.length).toBe(1);
+        expect(said(sent[0].body)).toEqual(said(page1(block('One', `{"align":"right","size":"full",${inside}}`), block('Two', '"wide"'))));
+        expect(sent[0].body).toContain('"__proto__":{"alt":{}}');
+        await expect(page.locator('[data-block-why]:visible'), 'nothing of it is left out').toHaveCount(0);
+
+        await expect(notice).toHaveText('Saved.');
+        await second.locator('[data-block-size]').selectOption('small');
+        await save.click();
+        await expect.poll(() => sent.length).toBe(2);
+        expect(said(sent[1].body).blocks[1].layout, 'one was chosen here, and the other is what is drawn').toEqual({ align: 'left', size: 'small' });
+    });
+
     /** tk-cms-edits-of-an-unreadable-page-are-dropped: it had an editor, the save dropped what was done in it, and the page said Saved. */
     test('cannot be typed over a text the editor does not read, and the rest of the page is saved', async ({ page }) => {
         const ref = 'demo:page:e2e-unreadable';

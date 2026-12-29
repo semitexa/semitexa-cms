@@ -31,18 +31,41 @@
     return Array.prototype.slice.call(list.querySelectorAll('[data-block]'));
   }
 
+  // What a newer version wrote about the block and this one does not know (ContentBlock::$more).
+  function moreOf(article) {
+    try {
+      // A number this language would round goes back as it was written, where the browser can say it so.
+      return JSON.parse(article.getAttribute('data-block-more'), function (key, value, context) {
+        return typeof value === 'number' && context && String(value) !== context.source && JSON.rawJSON
+          ? JSON.rawJSON(context.source) : value;
+      }) || {};
+    } catch (error) {
+      return {};
+    }
+  }
+
+  // With no prototype: `constructor` and `__proto__` are names like any other in a stored block.
+  function record(from) {
+    return Object.assign(Object.create(null), from);
+  }
+
+  // A newer version may keep what is in the block under a name unknown here: with no words or image in it, it is not empty.
+  function holdsMore(article) {
+    return article.hasAttribute('data-block-more');
+  }
+
   function readBlock(article) {
     var kind = article.getAttribute('data-block-kind') === 'image' ? 'image' : 'text';
     var alignEl = article.querySelector('[data-block-align]');
     var sizeEl = article.querySelector('[data-block-size]');
-    var block = {
+    var block = record({
       kind: kind,
       payload: '',
-      layout: {
+      layout: record({
         align: alignEl ? alignEl.value : 'left',
         size: sizeEl ? sizeEl.value : 'full',
-      },
-    };
+      }),
+    });
 
     if (kind === 'text') {
       // Through the input Trix was BOUND to, resolved by its own id: Trix
@@ -60,6 +83,24 @@
       if (alt && alt.value !== '') block.alt = alt.value;
     }
 
+    var more = moreOf(article);
+    Object.keys(more).forEach(function (key) {
+      if (key !== 'layout') block[key] = more[key];
+    });
+    if (more.layout === undefined) return block;
+
+    // An empty choice is the stored one; any other was made here.
+    var made = block.layout;
+    if (more.layout !== null && Object.getPrototypeOf(more.layout) === Object.prototype) {
+      Object.keys(more.layout).forEach(function (key) {
+        if (!made[key]) made[key] = more.layout[key];
+      });
+    } else if (made.align || made.size) {
+      block.layout = { align: made.align || 'left', size: made.size || 'full' };
+    } else {
+      block.layout = more.layout;
+    }
+
     return block;
   }
 
@@ -72,7 +113,7 @@
   function sayWhatStays(article, block, saving) {
     var why = article.querySelector('[data-block-why]');
     if (!why) return;
-    var stays = block.payload === '' && (block.alt || '').trim() !== '';
+    var stays = block.payload === '' && (block.alt || '').trim() !== '' && !holdsMore(article);
     why.toggleAttribute('data-true', stays && (saving || why.hasAttribute('data-true')));
     why.hidden = !why.hasAttribute('data-true') || article.querySelector('[data-uploading]') !== null;
   }
@@ -90,8 +131,10 @@
     var blocks = blocksIn(list).map(function (article) {
       var block = readBlock(article);
       sayWhatStays(article, block, saving === true);
-      return block;
-    }).filter(function (block) {
+      return { article: article, block: block };
+    }).filter(function (read) {
+      var block = read.block;
+      if (holdsMore(read.article)) return true;
       // An empty passage is a gap nobody meant, and an image block with no
       // picture is a figure with nothing in it. Dropping them on collect keeps
       // the stored page clean without telling the author off mid-edit.
@@ -101,7 +144,7 @@
       // editor, and a lowercase-only test dropped that block — picture and
       // all — the first time anything else on the page was saved.
       return block.payload.replace(/<[^>]*>/g, '').trim() !== '' || /<img\b/i.test(block.payload);
-    });
+    }).map(function (read) { return read.block; });
 
     field.value = blocks.length === 0 ? '' : JSON.stringify({ format: FORMAT, blocks: blocks });
   }

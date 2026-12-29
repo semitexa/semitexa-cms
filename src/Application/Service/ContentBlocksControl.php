@@ -159,14 +159,21 @@ final class ContentBlocksControl
                 . '<p class="block__why" data-block-why role="alert" hidden>'
                 . CmsText::html('blocks.no_image', [], 'This block is not saved: it has no image. Choose one, or remove the block.') . '</p>';
 
-        return '<article class="block" data-block data-block-kind="' . $this->escape($block->kind) . '">'
+        $more = $block->more === [] ? '' : ' data-block-more="' . $this->escape((string) json_encode($block->more, ContentBlockCodec::WRITTEN)) . '"';
+        $asStored = static function (string $choice) use ($block): bool {
+            $beyond = $block->more['layout'] ?? null;
+
+            return $beyond instanceof \stdClass ? property_exists($beyond, $choice) : array_key_exists('layout', $block->more);
+        };
+
+        return '<article class="block" data-block data-block-kind="' . $this->escape($block->kind) . '"' . $more . '>'
             . '<div class="block__body">' . $body . '</div>'
             . '<div class="block__bar">'
             . $this->layoutSelect(
                 'data-block-align',
                 CmsText::t('blocks.align', [], 'Alignment'),
                 BlockLayout::ALIGNMENTS,
-                $block->layout->align,
+                $asStored('align') ? '' : $block->layout->align,
                 [
                     'left' => CmsText::t('blocks.align.left', [], 'Left'),
                     'center' => CmsText::t('blocks.align.center', [], 'Center'),
@@ -177,7 +184,7 @@ final class ContentBlocksControl
                 'data-block-size',
                 CmsText::t('blocks.size', [], 'Size'),
                 BlockLayout::SIZES,
-                $block->layout->size,
+                $asStored('size') ? '' : $block->layout->size,
                 [
                     'small' => CmsText::t('blocks.size.small', [], 'Small'),
                     'medium' => CmsText::t('blocks.size.medium', [], 'Medium'),
@@ -197,10 +204,11 @@ final class ContentBlocksControl
     /**
      * @param list<string> $values
      * @param array<string, string> $labels
+     * @param string $current '' for a choice of a newer version: it stays until another is made here
      */
     private function layoutSelect(string $attribute, string $label, array $values, string $current, array $labels): string
     {
-        $options = '';
+        $options = $current === '' ? '<option value="" selected>' . CmsText::html('blocks.as_stored', [], 'As it is') . '</option>' : '';
         foreach ($values as $value) {
             $options .= '<option value="' . $value . '"' . ($value === $current ? ' selected' : '') . '>'
                 . $this->escape($labels[$value] ?? $value) . '</option>';

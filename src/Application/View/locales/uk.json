@@ -16,6 +16,7 @@
   "blocks.align.left": "Ліворуч",
   "blocks.align.right": "Праворуч",
   "blocks.alt": "Опис для тих, хто не бачить зображення",
+  "blocks.as_stored": "Як є",
   "blocks.move_down": "Нижче",
   "blocks.move_up": "Вище",
   "blocks.no_image": "Цей блок не збережено: у ньому немає зображення. Виберіть його або приберіть блок.",

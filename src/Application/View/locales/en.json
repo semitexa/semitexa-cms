@@ -16,6 +16,7 @@
   "blocks.align.left": "Left",
   "blocks.align.right": "Right",
   "blocks.alt": "Description for people who cannot see the image",
+  "blocks.as_stored": "As it is",
   "blocks.move_down": "Move down",
   "blocks.move_up": "Move up",
   "blocks.no_image": "This block is not saved: it has no image. Choose one, or remove the block.",
