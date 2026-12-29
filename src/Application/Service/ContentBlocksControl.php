@@ -107,7 +107,8 @@ final class ContentBlocksControl
             . '<div class="block" data-blocks-kept>'
             . '<p class="blocks__kept">' . CmsText::html('blocks.unreadable', [], 'This text cannot be edited here: a newer version of the site wrote it, or it is damaged. It stays as it is. Everything else on this page can be changed and saved.') . '</p>'
             . '<details><summary>' . CmsText::html('blocks.stored', [], 'Show what is stored') . '</summary>'
-            . '<pre class="blocks__stored">' . $this->escape($value) . '</pre></details>'
+            // A browser drops the first line break of a <pre>: this one, not the document's own.
+            . '<pre class="blocks__stored">' . "\n" . $this->escape($value) . '</pre></details>'
             . '</div>'
             . '</div>';
     }

@@ -64,6 +64,18 @@ final class AnUnreadableDocumentSurvivesTheSaveTest extends TestCase
     }
 
     #[Test]
+    public function theStoredTextIsShownWithTheEmptyLinesItBeginsWith(): void
+    {
+        foreach (["\n", "\n\n", ''] as $before) {
+            $newer = $before . self::FROM_A_NEWER_CONSOLE;
+            $page = \Dom\HTMLDocument::createFromString((new ContentBlocksControl())->render('body', $newer, '', 0, self::picker()), LIBXML_NOERROR);
+
+            self::assertSame($newer, $page->querySelector('.blocks__stored')?->textContent);
+            self::assertSame($newer, $page->querySelector('input[name="body"]')?->getAttribute('value'));
+        }
+    }
+
+    #[Test]
     public function aDocumentThisVersionCanReadIsNotOpaqueAndIsStillCleaned(): void
     {
         // The other half: the guarantee must not turn into "never sanitise
