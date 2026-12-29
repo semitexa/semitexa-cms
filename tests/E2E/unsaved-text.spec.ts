@@ -175,6 +175,39 @@ test.describe('what was typed and not stored', () => {
         }
     });
 
+    /** tk-cms-edits-of-an-unreadable-page-are-dropped: it had an editor, the save dropped what was done in it, and the page said Saved. */
+    test('cannot be typed over a text the editor does not read, and the rest of the page is saved', async ({ page }) => {
+        const ref = 'demo:page:e2e-unreadable';
+        const newer = '{"format":"semitexa.cms.blocks/v1","blocks":[{"kind":"video","payload":"<div>Hi & bye</div>","src":"/v/1"}]}';
+        const { title, save, notice, state } = parts(page);
+        await open(page, ref);
+        await title.fill('Before');
+        // As a newer console would have stored it.
+        await page.evaluate((text) => {
+            document.querySelector('[data-blocks]')?.removeAttribute('data-blocks');
+            document.querySelector<HTMLInputElement>('input[name="body"]')!.value = text;
+        }, newer);
+        await save.click();
+        await expect(notice).toHaveText('Saved.');
+
+        await page.goto('about:blank');
+        await open(page, ref);
+        await expect(page.locator('.blocks__kept')).toContainText('This text cannot be edited here');
+        await expect(page.locator('trix-editor, [data-block], [data-block-add]'), 'nothing to work on in vain').toHaveCount(0);
+        await page.getByText('Show what is stored').click();
+        await expect(page.locator('.blocks__stored')).toHaveText(newer);
+        await title.fill('After');
+        await expect.poll(state).toBe(HELD);
+        const sent = sentBy(page);
+        await save.click();
+        await expect(notice).toHaveText('Saved.');
+        await expect.poll(state).toBe('Saved');
+        expect(sent.map(({ title: name, body }) => [name, body])).toEqual([['After', newer]]);
+        await open(page, ref);
+        await expect(title).toHaveValue('After');
+        await expect(page.locator('input[name="body"]')).toHaveValue(newer);
+    });
+
     test('is a description whose block has no image to be stored with', async ({ page }) => {
         const ref = 'demo:page:e2e-no-image';
         const { title, save, notice, state } = parts(page);
