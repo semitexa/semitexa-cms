@@ -218,7 +218,7 @@ test.describe('what was typed and not stored', () => {
         const block = (words: string, layout: string) => `{"kind":"text","payload":"<div>${words}</div>","layout":${layout},${beyond}}`;
         // Nothing in it by the names known here, so it was taken for an empty block and left out.
         const gallery = '{"kind":"image","payload":"","layout":{"align":"left","size":"full"},"alt":"The front","gallery":["asset-1"]}';
-        const page1 = (first: string, second: string) => `{"format":"semitexa.cms.blocks/v1","blocks":[${first},${second},${gallery}]}`;
+        const page1 = (first: string, second: string) => `{"format":"semitexa.cms.blocks/v1","blocks":[${first},${second},${gallery}],"theme":{"dark":{}},${beyond}}`;
         // The order of the names is nobody's to keep: only what stands under them.
         const said = (body: string) => JSON.parse(body, (_, value, context?: { source?: string }) => (typeof value === 'number' ? context?.source : value));
         const { save, notice, title } = parts(page);

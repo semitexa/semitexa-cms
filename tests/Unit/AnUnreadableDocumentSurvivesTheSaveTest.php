@@ -206,6 +206,7 @@ final class AnUnreadableDocumentSurvivesTheSaveTest extends TestCase
     #[Test]
     #[TestWith(['"blocks":[],"areas":{"main":[{"kind":"text","payload":"Hi"}]}'])]
     #[TestWith(['"blocks":{},"theme":"dark"'])]
+    #[TestWith(['"blocks":[{"kind":"text","payload":"<div>Hi</div>"}],"ratio":1e400'])]
     #[TestWith(['"blocks":[{"kind":"text","payload":"<div>Hi</div>"},{"kind":"image","payload":"asset-42","ratio":1e400}]'])]
     public function aDocumentThatCannotBeWrittenAgainIsKeptAsItIs(string $said): void
     {
@@ -214,6 +215,34 @@ final class AnUnreadableDocumentSurvivesTheSaveTest extends TestCase
         self::assertTrue((new ContentBlockCodec())->isUnreadableDocument($value));
         self::assertSame($value, (new ContentHtmlSanitizer())->sanitizeValues(['body' => $value], [], ['body'])->values['body']);
         self::assertStringContainsString('cannot be edited here', (new ContentBlocksControl())->render('body', $value, '', 0, self::picker()));
+    }
+
+    /** tk-cms-names-of-a-newer-document-are-dropped: what stood beside the blocks went with the first save, under «Saved.» */
+    #[Test]
+    public function whatANewerVersionWroteBesideTheBlocksComesBackFromTheSave(): void
+    {
+        $value = '{"theme":{"name":"Anna & Ivan","dark":{}},"7":"seven","format":"semitexa.cms.blocks/v1","ratio":2.0,"blocks":[{"kind":"text","payload":"<div>Hi</div>","layout":{"align":"left","size":"full"}}]}';
+        $saved = (new ContentHtmlSanitizer())->sanitizeValues(['body' => $value], [], ['body'])->values['body'];
+
+        self::assertEquals(json_decode($value), json_decode($saved));
+        self::assertStringContainsString('"dark":{}', $saved, 'an empty object is no list');
+        self::assertStringContainsString('"ratio":2.0', $saved);
+        self::assertSame('<div>Hi</div>', (new ContentBlockRenderer())->render((new ContentBlockCodec())->decode($value)));
+
+        $page = \Dom\HTMLDocument::createFromString((new ContentBlocksControl())->render('body', $value, '', 0, self::picker()), LIBXML_NOERROR);
+        self::assertSame('{"theme":{"name":"Anna & Ivan","dark":{}},"7":"seven","ratio":2.0}', $page->querySelector('[data-blocks]')?->getAttribute('data-blocks-more'));
+    }
+
+    #[Test]
+    #[TestWith(['<p>semitexa.cms.blocks/v1</p>'])]
+    #[TestWith(['{"format":"semitexa.cms.blocks/v1","blocks":[{"kind":"video"}],"theme":"dark"}'])]
+    #[TestWith(['{"format":"semitexa.cms.blocks/v1","blocks":[{"kind":"text","payload":"Hi"}]}'])]
+    public function nothingIsReadBesideTheBlocksOfAnythingElse(string $value): void
+    {
+        self::assertSame([], (new ContentBlockCodec())->beside($value));
+        $page = (new ContentBlocksControl())->render('body', $value, '', 0, self::picker());
+        self::assertStringContainsString('name="body"', $page);
+        self::assertStringNotContainsString('data-blocks-more', $page);
     }
 
     #[Test]

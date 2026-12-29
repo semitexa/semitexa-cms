@@ -157,7 +157,7 @@ final class ContentHtmlSanitizer
         // Checked again on the ENCODED result: a legacy value just under the
         // limit becomes one block plus a JSON envelope, and the value that
         // actually gets stored is the one the limit is about.
-        $encoded = $clean === [] ? '' : $codec->encode($clean);
+        $encoded = $clean === [] ? '' : $codec->encode($clean, $codec->beside($value));
         $this->refuseIfTooLarge($encoded);
 
         return $encoded;
