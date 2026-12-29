@@ -45,6 +45,7 @@ final class ContentBlocksControl
         .block__bar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--os-hairline); }
         .block__choice, .block__alt { display: flex; align-items: center; gap: 8px; font-size: 14px; color: var(--os-text-3); }
         .block__alt { margin-top: 12px; }
+        .block__why { margin: 10px 0 0; font-size: 14px; color: var(--danger); }
         .block__alt input { flex: 1; min-width: 0; }
         .block__alt input, .block__choice select {
           min-height: 36px; padding: 0 10px; border: 1px solid rgba(var(--os-line-rgb), .38); border-radius: 10px;
@@ -139,7 +140,9 @@ final class ContentBlocksControl
             : $picker($block->payload)
                 . '<label class="block__alt"><span>'
                 . CmsText::html('blocks.alt', [], 'Description for people who cannot see the image') . '</span>'
-                . '<input type="text" data-block-alt value="' . $this->escape($block->alt) . '"></label>';
+                . '<input type="text" data-block-alt value="' . $this->escape($block->alt) . '"></label>'
+                . '<p class="block__why" data-block-why role="alert" hidden>'
+                . CmsText::html('blocks.no_image', [], 'This block is not saved: it has no image. Choose one, or remove the block.') . '</p>';
 
         return '<article class="block" data-block data-block-kind="' . $this->escape($block->kind) . '">'
             . '<div class="block__body">' . $body . '</div>'

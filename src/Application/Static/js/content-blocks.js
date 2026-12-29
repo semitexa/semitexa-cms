@@ -63,7 +63,19 @@
     return block;
   }
 
-  function collect(list) {
+  /**
+   * A description with no image is work of the author's, and there is no figure to store it with: the page is stored
+   * without the block. The block says so from the moment the page is sent, not while it is being filled in, and for as
+   * long as it is true. The page holds something unsaved until then (content-shell.js).
+   */
+  function sayWhatStays(article, block, saving) {
+    var why = article.querySelector('[data-block-why]');
+    if (!why) return;
+    var stays = block.payload === '' && (block.alt || '').trim() !== '';
+    why.hidden = !(stays && (saving || !why.hidden));
+  }
+
+  function collect(list, saving) {
     // Scoped to the owning field, not to the document. Unique ids make a
     // document-wide lookup work today; the rule is that a component reads its
     // own subtree, so that it keeps working when the ids stop being unique.
@@ -82,7 +94,11 @@
     // destroy a page this side never understood. Untouched means untouched.
     if (field.dataset.blocksOpaque === '1') return;
 
-    var blocks = blocksIn(list).map(readBlock).filter(function (block) {
+    var blocks = blocksIn(list).map(function (article) {
+      var block = readBlock(article);
+      sayWhatStays(article, block, saving === true);
+      return block;
+    }).filter(function (block) {
       // An empty passage is a gap nobody meant, and an image block with no
       // picture is a figure with nothing in it. Dropping them on collect keeps
       // the stored page clean without telling the author off mid-edit.
@@ -198,6 +214,11 @@
   document.addEventListener('submit', function (event) {
     var form = event.target;
     if (!form || !form.querySelectorAll) return;
-    form.querySelectorAll('[data-blocks]').forEach(collect);
+    form.querySelectorAll('[data-blocks]').forEach(function (list) { collect(list); });
   }, true);
+
+  // Sent at last: pressed over an upload, Save waits for the image, and the block is not short of one yet.
+  document.addEventListener('cms:save', function (event) {
+    event.target.querySelectorAll('[data-blocks]').forEach(function (list) { collect(list, true); });
+  });
 })();
