@@ -502,6 +502,41 @@ test.describe('what was typed and not stored', () => {
         await expect(link).toHaveCount(0);
     });
 
+    /** A key into the text and Ctrl+S in one task: no frame comes in between. */
+    const typedAndSaved = (page: Page): Promise<string | undefined> => parts(page).text.evaluate((el) => {
+        document.execCommand('insertText', false, '!');
+        el.dispatchEvent(new KeyboardEvent('keydown', { key: 's', ctrlKey: true, bubbles: true, cancelable: true }));
+
+        return document.querySelector<HTMLInputElement>('input[name="body"]')?.value;
+    });
+
+    test('takes the key along that was pressed right before Ctrl+S', async ({ page }) => {
+        const ref = 'demo:article:e2e-last-key';
+        await stored(page, ref);
+        const { text, state } = parts(page);
+        const saves = sentBy(page);
+        await write(page, '<div>One</div>');
+        await text.click();
+        await page.keyboard.press('Control+End');
+        expect(await typedAndSaved(page), 'the text has not told of the key yet').not.toContain('!');
+        await expect.poll(state).toBe('Saved');
+        expect(saves.map((save) => save.body)).toEqual([expect.stringContaining('One!')]);
+        await open(page, ref);
+        await expect(text).toContainText('One!');
+    });
+
+    test('is sent from a tab that is left at once, and is drawn no more', async ({ page }) => {
+        await stored(page, 'demo:article:e2e-left-tab');
+        const { text, state } = parts(page);
+        const saves = sentBy(page);
+        await write(page, '<div>One</div>');
+        await text.click();
+        await page.evaluate(() => { window.requestAnimationFrame = () => 1; });
+        await typedAndSaved(page);
+        await expect.poll(state).toBe('Saved');
+        expect(saves).toHaveLength(1);
+    });
+
     test('gives way to what the record has made of it, with the caret where it was', async ({ page }) => {
         const ref = 'demo:article:e2e-in-place';
         await stored(page, ref);

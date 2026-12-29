@@ -81,9 +81,19 @@
   document.addEventListener('keydown', function (event) {
     if ((event.ctrlKey || event.metaKey) && (event.key === 's' || event.key === 'S')) {
       event.preventDefault();
-      pressSave();
+      told(pressSave);
     }
   });
+
+  /**
+   * After the text has told of the last key: Trix writes its field on the next frame, and Ctrl+S comes sooner than that.
+   * A tab that was left meanwhile draws no frames.
+   */
+  function told(then) {
+    var once = function () { cancelAnimationFrame(frame); clearTimeout(timer); then(); };
+    var frame = requestAnimationFrame(once);
+    var timer = setTimeout(once, 100);
+  }
 
   function pressSave() { form.querySelector('.top__acts [type="submit"]').click(); }
 
