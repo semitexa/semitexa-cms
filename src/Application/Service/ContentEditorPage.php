@@ -208,11 +208,11 @@ final class ContentEditorPage
   /* --- the canvas: one column, the width of something readable --- */
   .canvas{flex:1;min-width:0;overflow:auto;padding:28px 32px 64px}
   .canvas>*{max-width:760px;margin-inline:auto}
-  .doctitle{display:block;width:100%;border:none;background:transparent;color:var(--strong);
-    font-family:inherit;font-size:29px;font-weight:650;letter-spacing:-.02em;line-height:1.25;padding:0 0 10px}
+  .doctitle{display:block;width:100%;border:1px solid rgba(var(--line-rgb),.25);border-radius:12px;background:var(--os-field);color:var(--strong);
+    font-family:inherit;font-size:29px;font-weight:650;letter-spacing:-.02em;line-height:1.25;padding:10px 14px}
   .doctitle::placeholder{color:var(--dim)}
-  .doctitle:focus{outline:none}
-  .writing{margin-top:6px}
+  .doctitle:hover{border-color:rgba(var(--line-rgb),.45)}
+  .writing{margin-top:16px}
   textarea.plain{width:100%;min-height:60vh;padding:0;border:none;background:transparent;color:var(--text);
     font-family:inherit;font-size:16px;line-height:1.7;resize:none}
   textarea.plain:focus{outline:none}
@@ -230,7 +230,7 @@ final class ContentEditorPage
     border:1px solid rgba(var(--line-rgb),.25);background:var(--os-field);color:var(--strong);
     font-size:15px;font-family:inherit}
   .panel textarea{min-height:88px;line-height:1.55;resize:vertical}
-  .panel input:focus,.panel textarea:focus{outline:none;border-color:var(--accent);
+  .doctitle:focus,.panel input:focus,.panel textarea:focus{outline:none;border-color:var(--accent);
     box-shadow:0 0 0 3px rgba(var(--accent-rgb),.18)}
   .hint{font-size:13px;color:var(--dim);line-height:1.5}
   .cover__frame{display:grid;place-items:center;min-height:104px;border-radius:8px;overflow:hidden;
@@ -636,13 +636,13 @@ HTML;
   trix-toolbar .trix-button-group .trix-button:not(:first-child){border:none}
   trix-toolbar .trix-button:not(:disabled):hover{background:rgba(var(--line-rgb),.16)}
   trix-toolbar .trix-button.trix-active{background:rgba(var(--accent-rgb),.18)}
-  trix-toolbar .trix-button:disabled{opacity:.25}
   /* Trix draws each icon as a dark SVG on ::before: right on a light surface,
      dark on dark on the other, so there, and only there, the glyph is inverted. */
   trix-toolbar .trix-button--icon::before{opacity:.72}
   :root:not([data-skin-mode=light]) trix-toolbar .trix-button--icon::before{filter:invert(1)}
   trix-toolbar .trix-button--icon:hover::before{opacity:1}
   trix-toolbar .trix-button.trix-active::before{opacity:1}
+  trix-toolbar .trix-button--icon:disabled::before{opacity:.3}
   trix-toolbar .trix-dialog{background:var(--bg);border:1px solid rgba(var(--line-rgb),.28);border-radius:10px;
     box-shadow:0 18px 44px rgba(2,8,23,.55)}
   trix-toolbar .trix-input--dialog{background:var(--os-field);border:1px solid rgba(var(--line-rgb),.25);
