@@ -5,11 +5,13 @@ declare(strict_types=1);
 namespace Semitexa\Cms\Tests\Unit;
 
 use PHPUnit\Framework\Attributes\Test;
+use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
 use Semitexa\Cms\Application\Service\ContentBlockCodec;
 use Semitexa\Cms\Application\Service\ContentBlockRenderer;
 use Semitexa\Cms\Application\Service\ContentBlocksControl;
 use Semitexa\Cms\Application\Service\ContentHtmlSanitizer;
+use Semitexa\Cms\Domain\Model\BlockLayout;
 
 /**
  * Preserving an unreadable document is only worth anything if the SAVE keeps it.
@@ -113,6 +115,47 @@ final class AnUnreadableDocumentSurvivesTheSaveTest extends TestCase
         $out = $saved(str_replace('Hi', '<b onclick=\"x()\">Hi</b>', self::NEWER_ATTRIBUTES));
         self::assertStringNotContainsString('onclick', $out);
         self::assertStringContainsString('"columns":2', $out);
+    }
+
+    /**
+     * Each is kept as it was written, and its own choice is offered as it is (review of #36).
+     *
+     * @param list<string> $chosen the alignment and the size the editor shows; '' is "As it is"
+     */
+    #[Test]
+    #[TestWith(['"wide"', ['', ''], '"wide"'])]
+    #[TestWith(['3', ['', ''], '3'])]
+    #[TestWith(['null', ['', ''], 'null'])]
+    #[TestWith(['["wide","tall"]', ['', ''], '["wide","tall"]'])]
+    #[TestWith(['{"align":null,"size":"small"}', ['', 'small'], '{"align":null,"size":"small"}'])]
+    #[TestWith(['{"align":"left","size":"full","7":"seven"}', ['left', 'full'], '{"align":"left","size":"full","7":"seven"}'])]
+    #[TestWith(['{"align":"left","size":null}', ['left', ''], '{"align":"left","size":null}'])]
+    #[TestWith(['[]', ['left', 'full'], '{"align":"left","size":"full"}'])]
+    #[TestWith(['{"align":"","size":""}', ['left', 'full'], '{"align":"left","size":"full"}'])]
+    public function aLayoutOfAnotherShapeIsKeptToo(string $layout, array $chosen, string $saved): void
+    {
+        $value = '{"format":"semitexa.cms.blocks/v1","blocks":[{"kind":"text","payload":"Hi","layout":' . $layout . ',"7":"seven","__proto__":{"alt":{}}}]}';
+        $page = \Dom\HTMLDocument::createFromString((new ContentBlocksControl())->render('body', $value, '', 0, self::picker()), LIBXML_NOERROR);
+        $choice = static fn (string $select): ?string => $page->querySelector('.blocks ' . $select . ' option[selected]')?->getAttribute('value');
+
+        self::assertSame(
+            '{"format":"semitexa.cms.blocks/v1","blocks":[{"kind":"text","payload":"Hi","layout":' . $saved . ',"7":"seven","__proto__":{"alt":{}}}]}',
+            (new ContentHtmlSanitizer())->sanitizeValues(['body' => $value], [], ['body'])->values['body'],
+        );
+        self::assertSame($chosen, [$choice('[data-block-align]'), $choice('[data-block-size]')]);
+        self::assertSame('Hi', (new ContentBlockRenderer())->render((new ContentBlockCodec())->decode('{"format":"semitexa.cms.blocks/v1","blocks":[{"kind":"text","payload":"Hi","layout":"wide"}]}')));
+    }
+
+    /** What the console says of a block with a layout chosen for it is that layout, and the rest of what was stored. */
+    #[Test]
+    #[TestWith(['"wide"', '{"align":"center","size":"small"}'])]
+    #[TestWith(['{"align":"justify","columns":2}', '{"align":"center","size":"small","columns":2}'])]
+    #[TestWith(['{"align":"justify"}', '{"align":"center","size":"small"}'])]
+    public function aLayoutGivenHereTakesThePlaceOfTheStoredOne(string $layout, string $given): void
+    {
+        [$block] = (new ContentBlockCodec())->decode('{"format":"semitexa.cms.blocks/v1","blocks":[{"kind":"text","payload":"Hi","layout":' . $layout . '}]}');
+
+        self::assertSame($given, json_encode($block->withLayout(BlockLayout::of('center', 'small'))->toArray()['layout']));
     }
 
     /** It is drawn as it was before anybody asked for what it does not know. */

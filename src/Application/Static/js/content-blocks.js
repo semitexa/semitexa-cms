@@ -34,24 +34,33 @@
   // What a newer version wrote about the block and this one does not know (ContentBlock::$more).
   function moreOf(article) {
     try {
-      return JSON.parse(article.getAttribute('data-block-more')) || {};
+      // A number this language would round goes back as it was written, where the browser can say it so.
+      return JSON.parse(article.getAttribute('data-block-more'), function (key, value, context) {
+        return typeof value === 'number' && context && String(value) !== context.source && JSON.rawJSON
+          ? JSON.rawJSON(context.source) : value;
+      }) || {};
     } catch (error) {
       return {};
     }
+  }
+
+  // With no prototype: `constructor` and `__proto__` are names like any other in a stored block.
+  function record(from) {
+    return Object.assign(Object.create(null), from);
   }
 
   function readBlock(article) {
     var kind = article.getAttribute('data-block-kind') === 'image' ? 'image' : 'text';
     var alignEl = article.querySelector('[data-block-align]');
     var sizeEl = article.querySelector('[data-block-size]');
-    var block = {
+    var block = record({
       kind: kind,
       payload: '',
-      layout: {
+      layout: record({
         align: alignEl ? alignEl.value : 'left',
         size: sizeEl ? sizeEl.value : 'full',
-      },
-    };
+      }),
+    });
 
     if (kind === 'text') {
       // Through the input Trix was BOUND to, resolved by its own id: Trix
@@ -70,14 +79,22 @@
     }
 
     var more = moreOf(article);
-    var layout = more.layout || {};
     Object.keys(more).forEach(function (key) {
       if (key !== 'layout') block[key] = more[key];
     });
-    Object.keys(layout).forEach(function (key) {
-      // An empty choice is the stored one; any other was made here.
-      if (!block.layout[key]) block.layout[key] = layout[key];
-    });
+    if (more.layout === undefined) return block;
+
+    // An empty choice is the stored one; any other was made here.
+    var made = block.layout;
+    if (more.layout !== null && Object.getPrototypeOf(more.layout) === Object.prototype) {
+      Object.keys(more.layout).forEach(function (key) {
+        if (!made[key]) made[key] = more.layout[key];
+      });
+    } else if (made.align || made.size) {
+      block.layout = { align: made.align || 'left', size: made.size || 'full' };
+    } else {
+      block.layout = more.layout;
+    }
 
     return block;
   }

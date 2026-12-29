@@ -41,7 +41,8 @@ final readonly class ContentBlock
         public string $alt = '',
         /**
          * What the stored block says beyond what this version knows, as it was read: an attribute of a newer version,
-         * a `layout` of it among them. It is not drawn, and goes back with every save.
+         * its `layout` among them: an object with what is unknown there, or whatever else stood in its place. It is
+         * not drawn, and goes back with every save.
          *
          * @var array<array-key, mixed>
          */
@@ -100,8 +101,10 @@ final readonly class ContentBlock
     public function withLayout(BlockLayout $layout): self
     {
         $more = $this->more;
-        if (is_array($more['layout'] ?? null)) {
-            unset($more['layout']['align'], $more['layout']['size']);
+        $beyond = ($more['layout'] ?? null) instanceof \stdClass ? (array) $more['layout'] : [];
+        unset($more['layout'], $beyond['align'], $beyond['size']);
+        if ($beyond !== []) {
+            $more['layout'] = (object) $beyond;
         }
 
         return new self($this->kind, $this->payload, $layout, $this->alt, $more);
@@ -118,8 +121,9 @@ final readonly class ContentBlock
             $out['alt'] = $this->alt;
         }
 
-        if (is_array($this->more['layout'] ?? null)) {
-            $out['layout'] = array_replace($out['layout'], $this->more['layout']);
+        if (array_key_exists('layout', $this->more)) {
+            $beyond = $this->more['layout'];
+            $out['layout'] = $beyond instanceof \stdClass ? array_replace($out['layout'], (array) $beyond) : $beyond;
         }
 
         return $out + $this->more;

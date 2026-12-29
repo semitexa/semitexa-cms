@@ -160,7 +160,11 @@ final class ContentBlocksControl
                 . CmsText::html('blocks.no_image', [], 'This block is not saved: it has no image. Choose one, or remove the block.') . '</p>';
 
         $more = $block->more === [] ? '' : ' data-block-more="' . $this->escape((string) json_encode($block->more, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES)) . '"';
-        $layout = is_array($block->more['layout'] ?? null) ? $block->more['layout'] : [];
+        $asStored = static function (string $choice) use ($block): bool {
+            $beyond = $block->more['layout'] ?? null;
+
+            return $beyond instanceof \stdClass ? property_exists($beyond, $choice) : array_key_exists('layout', $block->more);
+        };
 
         return '<article class="block" data-block data-block-kind="' . $this->escape($block->kind) . '"' . $more . '>'
             . '<div class="block__body">' . $body . '</div>'
@@ -169,7 +173,7 @@ final class ContentBlocksControl
                 'data-block-align',
                 CmsText::t('blocks.align', [], 'Alignment'),
                 BlockLayout::ALIGNMENTS,
-                isset($layout['align']) ? '' : $block->layout->align,
+                $asStored('align') ? '' : $block->layout->align,
                 [
                     'left' => CmsText::t('blocks.align.left', [], 'Left'),
                     'center' => CmsText::t('blocks.align.center', [], 'Center'),
@@ -180,7 +184,7 @@ final class ContentBlocksControl
                 'data-block-size',
                 CmsText::t('blocks.size', [], 'Size'),
                 BlockLayout::SIZES,
-                isset($layout['size']) ? '' : $block->layout->size,
+                $asStored('size') ? '' : $block->layout->size,
                 [
                     'small' => CmsText::t('blocks.size.small', [], 'Small'),
                     'medium' => CmsText::t('blocks.size.medium', [], 'Medium'),

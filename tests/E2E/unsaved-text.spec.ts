@@ -210,6 +210,43 @@ test.describe('what was typed and not stored', () => {
         }]);
     });
 
+    /** Review of #36: names every object has already, a number JavaScript rounds, and a layout that is no list of choices. */
+    test('sends back what it does not know as it was written', async ({ page }) => {
+        const ref = 'demo:page:e2e-names-and-numbers';
+        const beyond = '"sourceId":9007199254740993,"ratio":1.5,"7":"seven","toString":"label","__proto__":{"alt":{}}';
+        const inside = '"constructor":"grid","width":12345678901234567';
+        const block = (words: string, layout: string) => `{"kind":"text","payload":"<div>${words}</div>","layout":${layout},${beyond}}`;
+        const page1 = (first: string, second: string) => `{"format":"semitexa.cms.blocks/v1","blocks":[${first},${second}]}`;
+        // The order of the names is nobody's to keep: only what stands under them.
+        const said = (body: string) => JSON.parse(body, (_, value, context?: { source?: string }) => (typeof value === 'number' ? context?.source : value));
+        const { save, notice, title } = parts(page);
+        await open(page, ref);
+        await title.fill('Names');
+        await page.evaluate((text) => {
+            document.querySelector('[data-blocks]')?.removeAttribute('data-blocks');
+            document.querySelector<HTMLInputElement>('input[name="body"]')!.value = text;
+        }, page1(block('One', `{"align":"left","size":"full",${inside}}`), block('Two', '"wide"')));
+        await save.click();
+        await expect(notice).toHaveText('Saved.');
+
+        await page.goto('about:blank');
+        await open(page, ref);
+        const sent = sentBy(page);
+        const second = page.locator('[data-block]').nth(1);
+        await expect(second.locator('option:checked')).toHaveText(['As it is', 'As it is']);
+        await page.locator('[data-block]').first().locator('[data-block-align]').selectOption('right');
+        await save.click();
+        await expect.poll(() => sent.length).toBe(1);
+        expect(said(sent[0].body)).toEqual(said(page1(block('One', `{"align":"right","size":"full",${inside}}`), block('Two', '"wide"'))));
+        expect(sent[0].body).toContain('"__proto__":{"alt":{}}');
+
+        await expect(notice).toHaveText('Saved.');
+        await second.locator('[data-block-size]').selectOption('small');
+        await save.click();
+        await expect.poll(() => sent.length).toBe(2);
+        expect(said(sent[1].body).blocks[1].layout, 'one was chosen here, and the other is what is drawn').toEqual({ align: 'left', size: 'small' });
+    });
+
     /** tk-cms-edits-of-an-unreadable-page-are-dropped: it had an editor, the save dropped what was done in it, and the page said Saved. */
     test('cannot be typed over a text the editor does not read, and the rest of the page is saved', async ({ page }) => {
         const ref = 'demo:page:e2e-unreadable';

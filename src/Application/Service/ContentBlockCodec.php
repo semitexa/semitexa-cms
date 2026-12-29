@@ -210,17 +210,24 @@ final class ContentBlockCodec
      */
     private function beyond(array $raw, array $layout, string $kind): array
     {
+        // `[]` is how PHP writes a map with nothing in it.
+        $another = array_key_exists('layout', $raw) && !$raw['layout'] instanceof \stdClass && $raw['layout'] !== [];
+        $stored = $raw['layout'] ?? null;
         unset($raw['kind'], $raw['payload'], $raw['layout']);
         if ($kind === ContentBlock::IMAGE || ($raw['alt'] ?? '') === '') {
             unset($raw['alt']);
         }
         foreach (['align' => BlockLayout::ALIGNMENTS, 'size' => BlockLayout::SIZES] as $name => $known) {
-            if (in_array($layout[$name] ?? '', [...$known, ''], true)) {
+            if (array_key_exists($name, $layout) && in_array($layout[$name], [...$known, ''], true)) {
                 unset($layout[$name]);
             }
         }
 
-        return $layout === [] ? $raw : [...$raw, 'layout' => $layout];
+        if ($another || $layout !== []) {
+            $raw['layout'] = $another ? $stored : (object) $layout;
+        }
+
+        return $raw;
     }
 
     /**
