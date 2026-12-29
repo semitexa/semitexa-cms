@@ -7,6 +7,7 @@ namespace Semitexa\Cms\Tests\Unit;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 use Semitexa\Cms\Application\Service\ContentBlockCodec;
+use Semitexa\Cms\Application\Service\ContentBlockRenderer;
 use Semitexa\Cms\Application\Service\ContentBlocksControl;
 use Semitexa\Cms\Application\Service\ContentHtmlSanitizer;
 
@@ -91,6 +92,77 @@ final class AnUnreadableDocumentSurvivesTheSaveTest extends TestCase
         $page = (new ContentBlocksControl())->render('body', $readable, '', 0, self::picker());
         self::assertStringNotContainsString('data-blocks-kept', $page);
         self::assertStringContainsString('data-blocks="', $page);
+    }
+
+    /** Known kinds, and more said of them than this version knows. */
+    private const NEWER_ATTRIBUTES = '{"format":"semitexa.cms.blocks/v1","blocks":['
+        . '{"kind":"text","payload":"<div>Hi</div>","layout":{"align":"justify","size":{"phone":"full"},"columns":2},"notes":{},"alt":"read aloud"},'
+        . '{"kind":"image","payload":"asset-42","layout":{"align":"right","size":"small","frame":"thin"},"alt":"The front","credit":"Anna & Ivan"}]}';
+
+    /** `justify` came back as `left`, and an attribute not at all, under «Saved.» */
+    #[Test]
+    public function whatANewerVersionSaidOfABlockComesBackFromTheSave(): void
+    {
+        $stored = json_decode(self::NEWER_ATTRIBUTES);
+        $saved = static fn (string $value): string => (new ContentHtmlSanitizer())->sanitizeValues(['body' => $value], [], ['body'])->values['body'];
+
+        self::assertEquals($stored, json_decode($saved(self::NEWER_ATTRIBUTES)));
+        self::assertStringContainsString('"notes":{}', $saved(self::NEWER_ATTRIBUTES), 'an empty object is no list');
+
+        // The words are still the allowlist's to judge.
+        $out = $saved(str_replace('Hi', '<b onclick=\"x()\">Hi</b>', self::NEWER_ATTRIBUTES));
+        self::assertStringNotContainsString('onclick', $out);
+        self::assertStringContainsString('"columns":2', $out);
+    }
+
+    /** It is drawn as it was before anybody asked for what it does not know. */
+    #[Test]
+    public function thePageShowsSuchABlockWithoutWhatItDoesNotKnow(): void
+    {
+        $html = (new ContentBlockRenderer())->render((new ContentBlockCodec())->decode(self::NEWER_ATTRIBUTES));
+
+        self::assertSame(
+            '<div>Hi</div><figure class="cms-block" data-align="right" data-size="small"><img src="/media/asset-42" alt="The front"></figure>',
+            preg_replace('#src="[^"]*/#', 'src="/media/', $html),
+        );
+    }
+
+    #[Test]
+    public function theEditorOffersToLeaveAChoiceItDoesNotKnowAsItIs(): void
+    {
+        $page = \Dom\HTMLDocument::createFromString((new ContentBlocksControl())->render('body', self::NEWER_ATTRIBUTES, '', 0, self::picker()), LIBXML_NOERROR);
+        $blocks = $page->querySelectorAll('.blocks > [data-block]');
+        $chosen = static fn (string $select): array => array_map(
+            static fn (\Dom\Element $block): ?string => $block->querySelector($select . ' option[selected]')?->getAttribute('value'),
+            iterator_to_array($blocks),
+        );
+
+        self::assertSame([['', 'right'], ['', 'small']], [$chosen('[data-block-align]'), $chosen('[data-block-size]')]);
+        self::assertSame('As it is', $page->querySelector('[data-block-align] option')?->textContent);
+        self::assertSame(
+            ['{"notes":{},"alt":"read aloud","layout":{"align":"justify","size":{"phone":"full"},"columns":2}}', '{"credit":"Anna & Ivan","layout":{"frame":"thin"}}'],
+            array_map(static fn (\Dom\Element $block): ?string => $block->getAttribute('data-block-more'), iterator_to_array($blocks)),
+        );
+        self::assertCount(0, $page->querySelectorAll('template [data-block-more], option[value=""]:not([selected])'), 'a new block has nothing to leave');
+    }
+
+    /** Nobody could write on such a page: it was taken for one that cannot be read. */
+    #[Test]
+    public function aDocumentWithoutBlocksIsAnEmptyPageWithAnEditor(): void
+    {
+        $empty = '{"format":"semitexa.cms.blocks/v1","blocks":[]}';
+
+        self::assertSame([], (new ContentBlockCodec())->decode($empty));
+        self::assertFalse((new ContentBlockCodec())->isUnreadableDocument($empty));
+        self::assertStringContainsString('data-block-add="text"', (new ContentBlocksControl())->render('body', $empty, '', 0, self::picker()));
+        self::assertSame('', (new ContentHtmlSanitizer())->sanitizeValues(['body' => $empty], [], ['body'])->values['body']);
+    }
+
+    #[Test]
+    public function aListOfBlocksWithAGapInItIsRead(): void
+    {
+        self::assertCount(1, (new ContentBlockCodec())->decode('{"format":"semitexa.cms.blocks/v1","blocks":{"1":{"kind":"text","payload":"Hi"}}}'));
+        self::assertFalse((new ContentBlockCodec())->isUnreadableDocument('{"format":"semitexa.cms.blocks/v1","blocks":{"1":{"kind":"text","payload":"Hi"}}}'));
     }
 
     /** @return callable(string): string */

@@ -31,6 +31,15 @@
     return Array.prototype.slice.call(list.querySelectorAll('[data-block]'));
   }
 
+  // What a newer version wrote about the block and this one does not know (ContentBlock::$more).
+  function moreOf(article) {
+    try {
+      return JSON.parse(article.getAttribute('data-block-more')) || {};
+    } catch (error) {
+      return {};
+    }
+  }
+
   function readBlock(article) {
     var kind = article.getAttribute('data-block-kind') === 'image' ? 'image' : 'text';
     var alignEl = article.querySelector('[data-block-align]');
@@ -59,6 +68,16 @@
       block.payload = asset ? asset.value : '';
       if (alt && alt.value !== '') block.alt = alt.value;
     }
+
+    var more = moreOf(article);
+    var layout = more.layout || {};
+    Object.keys(more).forEach(function (key) {
+      if (key !== 'layout') block[key] = more[key];
+    });
+    Object.keys(layout).forEach(function (key) {
+      // An empty choice is the stored one; any other was made here.
+      if (!block.layout[key]) block.layout[key] = layout[key];
+    });
 
     return block;
   }

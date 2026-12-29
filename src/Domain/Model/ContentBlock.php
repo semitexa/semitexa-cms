@@ -39,17 +39,34 @@ final readonly class ContentBlock
          * than leaving the attribute off.
          */
         public string $alt = '',
+        /**
+         * What the stored block says beyond what this version knows, as it was read: an attribute of a newer version,
+         * a `layout` of it among them. It is not drawn, and goes back with every save.
+         *
+         * @var array<array-key, mixed>
+         */
+        public array $more = [],
     ) {}
 
-    public static function text(string $html, ?BlockLayout $layout = null): self
+    /** @param array<array-key, mixed> $more {@see self::$more} */
+    public static function text(string $html, ?BlockLayout $layout = null, array $more = []): self
     {
-        return new self(self::TEXT, $html, $layout ?? BlockLayout::default());
+        return new self(self::TEXT, $html, $layout ?? BlockLayout::default(), more: $more);
     }
 
-    /** @param string $assetId a media asset id, never a URL — the same rule ContentField::IMAGE states */
-    public static function image(string $assetId, string $alt = '', ?BlockLayout $layout = null): self
+    /**
+     * @param string $assetId a media asset id, never a URL — the same rule ContentField::IMAGE states
+     * @param array<array-key, mixed> $more {@see self::$more}
+     */
+    public static function image(string $assetId, string $alt = '', ?BlockLayout $layout = null, array $more = []): self
     {
-        return new self(self::IMAGE, trim($assetId), $layout ?? BlockLayout::default(), $alt);
+        return new self(self::IMAGE, trim($assetId), $layout ?? BlockLayout::default(), $alt, $more);
+    }
+
+    /** The same block with other words, or another image, in it. */
+    public function withPayload(string $payload): self
+    {
+        return new self($this->kind, $payload, $this->layout, $this->alt, $this->more);
     }
 
     public function isText(): bool
@@ -82,10 +99,15 @@ final readonly class ContentBlock
 
     public function withLayout(BlockLayout $layout): self
     {
-        return new self($this->kind, $this->payload, $layout, $this->alt);
+        $more = $this->more;
+        if (is_array($more['layout'] ?? null)) {
+            unset($more['layout']['align'], $more['layout']['size']);
+        }
+
+        return new self($this->kind, $this->payload, $layout, $this->alt, $more);
     }
 
-    /** @return array{kind: string, payload: string, layout: array{align: string, size: string}, alt?: string} */
+    /** @return array<array-key, mixed> */
     public function toArray(): array
     {
         $out = ['kind' => $this->kind, 'payload' => $this->payload, 'layout' => $this->layout->toArray()];
@@ -96,6 +118,10 @@ final readonly class ContentBlock
             $out['alt'] = $this->alt;
         }
 
-        return $out;
+        if (is_array($this->more['layout'] ?? null)) {
+            $out['layout'] = array_replace($out['layout'], $this->more['layout']);
+        }
+
+        return $out + $this->more;
     }
 }

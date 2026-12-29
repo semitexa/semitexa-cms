@@ -175,6 +175,41 @@ test.describe('what was typed and not stored', () => {
         }
     });
 
+    /** tk-cms-newer-attributes-of-a-block-are-dropped: `justify` came back as `left`, and an attribute not at all. */
+    test('keeps what a newer version said of a block while its words are changed here', async ({ page }) => {
+        const ref = 'demo:page:e2e-newer-attributes';
+        const newer = { kind: 'text', payload: '<div>Hi</div>', layout: { align: 'justify', size: 'small', columns: 2 }, notes: {} };
+        const { save, notice, title } = parts(page);
+        await open(page, ref);
+        await title.fill('Newer');
+        await page.evaluate((text) => {
+            document.querySelector('[data-blocks]')?.removeAttribute('data-blocks');
+            document.querySelector<HTMLInputElement>('input[name="body"]')!.value = text;
+        }, JSON.stringify({ format: 'semitexa.cms.blocks/v1', blocks: [newer] }));
+        await save.click();
+        await expect(notice).toHaveText('Saved.');
+
+        await page.goto('about:blank');
+        await open(page, ref);
+        const align = page.locator('[data-block] [data-block-align]');
+        await expect(align.locator('option:checked')).toHaveText('As it is');
+        const sent = sentBy(page);
+        const blocks = (at: number): unknown => JSON.parse(sent[at].body).blocks;
+        await write(page, '<div>Changed here</div>');
+        await save.click();
+        await expect.poll(() => sent.length).toBe(1);
+        expect(blocks(0)).toEqual([{ ...newer, payload: '<div>Changed here</div>' }]);
+
+        await expect(notice).toHaveText('Saved.');
+        await expect(align.locator('option:checked')).toHaveText('As it is');
+        await align.selectOption('center');
+        await save.click();
+        await expect.poll(() => sent.length).toBe(2);
+        expect(blocks(1), 'the author chose another one, and that one only').toEqual([{
+            ...newer, payload: '<div>Changed here</div>', layout: { ...newer.layout, align: 'center' },
+        }]);
+    });
+
     /** tk-cms-edits-of-an-unreadable-page-are-dropped: it had an editor, the save dropped what was done in it, and the page said Saved. */
     test('cannot be typed over a text the editor does not read, and the rest of the page is saved', async ({ page }) => {
         const ref = 'demo:page:e2e-unreadable';

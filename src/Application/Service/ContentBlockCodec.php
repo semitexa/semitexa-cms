@@ -100,18 +100,21 @@ final class ContentBlockCodec
         }
 
         try {
-            /** @var array<string, mixed> $decoded */
-            $decoded = (array) json_decode($trimmed, true, 64, JSON_THROW_ON_ERROR);
+            // Objects as objects: what a block holds beyond this version goes back as it was, an empty object too.
+            $decoded = (array) json_decode($trimmed, false, 64, JSON_THROW_ON_ERROR);
         } catch (\JsonException) {
             return $this->asOneBlock($value);
         }
 
-        if (($decoded['format'] ?? null) !== self::MARKER || !is_array($decoded['blocks'] ?? null)) {
+        $stored = $decoded['blocks'] ?? null;
+        // A list with a gap in it is written as an object.
+        $stored = $stored instanceof \stdClass ? (array) $stored : $stored;
+        if (($decoded['format'] ?? null) !== self::MARKER || !is_array($stored)) {
             return $this->asOneBlock($value);
         }
 
         $blocks = [];
-        foreach ($decoded['blocks'] as $raw) {
+        foreach ($stored as $raw) {
             $block = $this->blockFrom($raw);
 
             // ONE unreadable block is enough to keep the whole string. Taking
@@ -127,9 +130,8 @@ final class ContentBlockCodec
             $blocks[] = $block;
         }
 
-        // A value that claimed to be ours and carried no blocks at all: keep
-        // the string rather than open an empty page.
-        return $blocks === [] ? $this->asOneBlock($value) : $blocks;
+        // None: an empty page, with an editor to write on it.
+        return $blocks;
     }
 
     /**
@@ -144,9 +146,10 @@ final class ContentBlockCodec
 
     private function blockFrom(mixed $raw): ?ContentBlock
     {
-        if (!is_array($raw)) {
+        if (!$raw instanceof \stdClass) {
             return null;
         }
+        $raw = (array) $raw;
 
         // A MISSING payload is not an empty one. Read as '', the block came
         // back as a blank passage and the next save wrote that blankness over
@@ -157,7 +160,7 @@ final class ContentBlockCodec
 
         $payload = $raw['payload'];
 
-        $layout = is_array($raw['layout'] ?? null) ? $raw['layout'] : [];
+        $layout = ($raw['layout'] ?? null) instanceof \stdClass ? (array) $raw['layout'] : [];
         $align = is_string($layout['align'] ?? null) ? $layout['align'] : null;
         $size = is_string($layout['size'] ?? null) ? $layout['size'] : null;
 
@@ -190,9 +193,34 @@ final class ContentBlockCodec
             return null;
         }
 
+        $more = $this->beyond($raw, $layout, $kind);
+
         return $kind === ContentBlock::IMAGE
-            ? ContentBlock::image($payload, $alt, BlockLayout::of($align, $size))
-            : ContentBlock::text($payload, BlockLayout::of($align, $size));
+            ? ContentBlock::image($payload, $alt, BlockLayout::of($align, $size), $more)
+            : ContentBlock::text($payload, BlockLayout::of($align, $size), $more);
+    }
+
+    /**
+     * What a newer version wrote about a block it still calls by a name known here: `"align":"justify"`, an attribute.
+     * The block is shown without it, as before, but a save took it out of the document, and nobody was told.
+     *
+     * @param array<array-key, mixed> $raw
+     * @param array<array-key, mixed> $layout
+     * @return array<array-key, mixed>
+     */
+    private function beyond(array $raw, array $layout, string $kind): array
+    {
+        unset($raw['kind'], $raw['payload'], $raw['layout']);
+        if ($kind === ContentBlock::IMAGE || ($raw['alt'] ?? '') === '') {
+            unset($raw['alt']);
+        }
+        foreach (['align' => BlockLayout::ALIGNMENTS, 'size' => BlockLayout::SIZES] as $name => $known) {
+            if (in_array($layout[$name] ?? '', [...$known, ''], true)) {
+                unset($layout[$name]);
+            }
+        }
+
+        return $layout === [] ? $raw : [...$raw, 'layout' => $layout];
     }
 
     /**

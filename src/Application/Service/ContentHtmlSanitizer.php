@@ -150,7 +150,7 @@ final class ContentHtmlSanitizer
         $clean = [];
         foreach ($codec->decode($value) as $block) {
             $clean[] = $block->isText()
-                ? ContentBlock::text($this->clean($block->payload, $refused), $block->layout)
+                ? $block->withPayload($this->clean($block->payload, $refused))
                 : $block;
         }
 
