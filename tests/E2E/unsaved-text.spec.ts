@@ -525,6 +525,28 @@ test.describe('what was typed and not stored', () => {
         await expect(text).toContainText('One!');
     });
 
+    test('is not saved by a Ctrl+S after which the picture turned out not to have arrived', async ({ page }) => {
+        await stored(page, 'demo:article:e2e-key-and-refusal');
+        const { text, state } = parts(page);
+        const saves = sentBy(page);
+        await write(page, '<div>One</div>');
+        await text.click();
+        // content-editor.js tells the form of a picture on its way into the text. All in one task: no frame comes in between.
+        await text.evaluate((el) => {
+            const tell = (by: number, failed: boolean): unknown => document.querySelector('form[data-editor]')?.dispatchEvent(new CustomEvent('cms:upload', { detail: { by, failed } }));
+            tell(1, false);
+            el.dispatchEvent(new KeyboardEvent('keydown', { key: 's', ctrlKey: true, bubbles: true, cancelable: true }));
+            tell(-1, true);
+        });
+        await page.waitForTimeout(400);
+        expect(saves).toHaveLength(0);
+        expect(await state()).toBe(HELD);
+
+        await page.keyboard.press('Control+s');
+        await expect.poll(state).toBe('Saved');
+        expect(saves).toHaveLength(1);
+    });
+
     test('is sent from a tab that is left at once, and is drawn no more', async ({ page }) => {
         await stored(page, 'demo:article:e2e-left-tab');
         const { text, state } = parts(page);
