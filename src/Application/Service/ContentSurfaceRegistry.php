@@ -141,7 +141,7 @@ final class ContentSurfaceRegistry
                 continue;
             }
 
-            $instance = $this->instantiate($class);
+            $instance = DeclaredInstance::of($class, $this->container ?? null);
             if ($instance instanceof $contract) {
                 $found[] = $instance;
             }
@@ -167,22 +167,5 @@ final class ContentSurfaceRegistry
         }
 
         return $attributes === [] ? '' : trim($attributes[0]->newInstance()->tenant);
-    }
-
-    private function instantiate(string $class): ?object
-    {
-        if (isset($this->container)) {
-            try {
-                return $this->container->get($class);
-            } catch (\Throwable) {
-                // Not every editor needs to be container-managed.
-            }
-        }
-
-        try {
-            return new $class();
-        } catch (\Throwable) {
-            return null;
-        }
     }
 }

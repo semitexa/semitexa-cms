@@ -31,11 +31,11 @@
     return Array.prototype.slice.call(list.querySelectorAll('[data-block]'));
   }
 
-  // What a newer version wrote about the block and this one does not know (ContentBlock::$more).
-  function moreOf(article) {
+  // What a newer version wrote about a block (ContentBlock::$more) or beside the blocks, and this one does not know.
+  function moreOf(node, attribute) {
     try {
       // A number this language would round goes back as it was written, where the browser can say it so.
-      return JSON.parse(article.getAttribute('data-block-more'), function (key, value, context) {
+      return JSON.parse(node.getAttribute(attribute), function (key, value, context) {
         return typeof value === 'number' && context && String(value) !== context.source && JSON.rawJSON
           ? JSON.rawJSON(context.source) : value;
       }) || {};
@@ -83,7 +83,7 @@
       if (alt && alt.value !== '') block.alt = alt.value;
     }
 
-    var more = moreOf(article);
+    var more = moreOf(article, 'data-block-more');
     Object.keys(more).forEach(function (key) {
       if (key !== 'layout') block[key] = more[key];
     });
@@ -146,7 +146,9 @@
       return block.payload.replace(/<[^>]*>/g, '').trim() !== '' || /<img\b/i.test(block.payload);
     }).map(function (read) { return read.block; });
 
-    field.value = blocks.length === 0 ? '' : JSON.stringify({ format: FORMAT, blocks: blocks });
+    // Beside no blocks at all it would be a page that nobody can write on: an empty page is stored as nothing.
+    field.value = blocks.length === 0 ? '' : JSON.stringify(Object.assign(
+      record({ format: FORMAT, blocks: blocks }), moreOf(list, 'data-blocks-more')));
   }
 
   /** CSS.escape where the browser has it; the two characters that can break out otherwise. */

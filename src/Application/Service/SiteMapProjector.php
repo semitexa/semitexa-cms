@@ -433,7 +433,7 @@ final class SiteMapProjector
                 continue;
             }
 
-            $provider = $this->instantiate($class);
+            $provider = DeclaredInstance::of($class, $this->container ?? null);
             if ($provider instanceof SiteMapProviderInterface) {
                 $found[] = $provider;
             }
@@ -474,22 +474,5 @@ final class SiteMapProjector
         }
 
         return $attributes === [] ? '' : trim($attributes[0]->newInstance()->tenant);
-    }
-
-    private function instantiate(string $class): ?object
-    {
-        if (isset($this->container)) {
-            try {
-                return $this->container->get($class);
-            } catch (\Throwable) {
-                // Fall through: not every provider needs to be a service.
-            }
-        }
-
-        try {
-            return new $class();
-        } catch (\Throwable) {
-            return null;
-        }
     }
 }

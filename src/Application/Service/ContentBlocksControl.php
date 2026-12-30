@@ -75,6 +75,9 @@ final class ContentBlocksControl
             $blocks .= $this->blockEditor($id, $index, $block, $picker);
         }
 
+        $beside = $codec->beside($value);
+        $more = $beside === [] ? '' : ' data-blocks-more="' . $this->escape((string) json_encode((object) $beside, ContentBlockCodec::WRITTEN)) . '"';
+
         // ONE wrapper around the whole control, and it is load-bearing rather
         // than decoration. The parts used to be siblings, so an add button had
         // no element that meant "my field": the client fell back to the first
@@ -84,7 +87,7 @@ final class ContentBlocksControl
         return '<div class="blocks-field">'
             . '<input id="' . $id . '" type="hidden" name="' . $escapedName . '"'
             . ' value="' . $this->escape($value) . '"' . $required . '>'
-            . '<div class="blocks" data-blocks="' . $id . '">' . $blocks . '</div>'
+            . '<div class="blocks" data-blocks="' . $id . '"' . $more . '>' . $blocks . '</div>'
             . $this->templates($id, $picker)
             . '<div class="blocks__add">'
             . '<button type="button" class="ghost" data-block-add="text">'

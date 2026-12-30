@@ -81,9 +81,20 @@
   document.addEventListener('keydown', function (event) {
     if ((event.ctrlKey || event.metaKey) && (event.key === 's' || event.key === 'S')) {
       event.preventDefault();
-      pressSave();
+      var before = failures;
+      told(function () { if (failures === before) { pressSave(); } });
     }
   });
+
+  /**
+   * After the text has told of the last key: Trix writes its field on the next frame, and Ctrl+S comes sooner than that.
+   * A tab that was left meanwhile draws no frames.
+   */
+  function told(then) {
+    var once = function () { cancelAnimationFrame(frame); clearTimeout(timer); then(); };
+    var frame = requestAnimationFrame(once);
+    var timer = setTimeout(once, 100);
+  }
 
   function pressSave() { form.querySelector('.top__acts [type="submit"]').click(); }
 
@@ -333,10 +344,12 @@
   var pending = 0;
 
   // One that failed takes the picture out of what Save was pressed for: the
-  // author is told, and decides.
+  // author is told, and decides. Of what Ctrl+S was pressed for too, though it
+  // has not come to the button yet.
+  var failures = 0;
   function uploads(by, failed) {
     pending += by;
-    if (failed) { wanted = null; }
+    if (failed) { failures++; wanted = null; }
     goOn();
   }
   // A block that waits for its image is not short of one (content-blocks.js).

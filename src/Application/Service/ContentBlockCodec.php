@@ -36,8 +36,14 @@ final class ContentBlockCodec
     /** `1.0` stays `1.0`: a value that this version does not know is written as it was read. */
     public const WRITTEN = JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRESERVE_ZERO_FRACTION;
 
-    /** @param list<ContentBlock> $blocks */
-    public function encode(array $blocks): string
+    /** The two names of a document that this version knows. */
+    private const KNOWN = ['format' => 0, 'blocks' => 0];
+
+    /**
+     * @param list<ContentBlock> $blocks
+     * @param array<array-key, mixed> $beside what {@see self::beside()} read of the document these blocks are from
+     */
+    public function encode(array $blocks, array $beside = []): string
     {
         // An empty page is the EMPTY STRING, which is what decode() reads back
         // as an empty page. Encoding it as a marked document with no blocks
@@ -51,7 +57,7 @@ final class ContentBlockCodec
         $payload = [
             'format' => self::MARKER,
             'blocks' => array_map(static fn (ContentBlock $b): array => $b->toArray(), array_values($blocks)),
-        ];
+        ] + $beside;
 
         try {
             return (string) json_encode($payload, self::WRITTEN | JSON_THROW_ON_ERROR);
@@ -136,7 +142,22 @@ final class ContentBlockCodec
 
         // None, and nothing else said: an empty page, with an editor to write on it. A newer version may keep what is on
         // the page under another name, and an empty page is stored as nothing at all.
-        return $blocks === [] && array_diff_key($decoded, ['format' => 0, 'blocks' => 0]) !== [] ? $this->asOneBlock($value) : $blocks;
+        $beside = array_diff_key($decoded, self::KNOWN);
+
+        return $beside !== [] && ($blocks === [] || json_encode($beside) === false) ? $this->asOneBlock($value) : $blocks;
+    }
+
+    /**
+     * What a newer version wrote in the document beside its blocks: a theme of the page, a note on it. Nothing here
+     * shows it, and a save took it out of the document without a word.
+     *
+     * @return array<array-key, mixed> none for a value that is no document, or is kept as it is
+     */
+    public function beside(string $value): array
+    {
+        return $this->isMarkedDocument($value) && !$this->isUnreadableDocument($value)
+            ? array_diff_key((array) json_decode(trim($value), false, 64), self::KNOWN)
+            : [];
     }
 
     /**
