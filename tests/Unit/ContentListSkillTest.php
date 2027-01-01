@@ -11,6 +11,7 @@ use Semitexa\Cms\Domain\Contract\SiteMapProviderInterface;
 use Semitexa\Cms\Domain\Model\ContentRow;
 use Semitexa\Cms\Domain\Model\ContentRows;
 use Semitexa\Cms\Domain\Model\Place;
+use Semitexa\Core\Tool\AsTool;
 
 /**
  * What of the site a person may edit, answered in a conversation.
@@ -51,6 +52,13 @@ final class ContentListSkillTest extends TestCase
             Place::page('regmus:page:9', 'Visiting', null, 'regmus:page'),
             Place::collection('regmus:events', 'Events', 'regmus:pages?type=event'),
         ]);
+    }
+
+    /** An assistant that asks before changes asks nothing before this one. */
+    #[Test]
+    public function it_says_that_it_changes_nothing(): void
+    {
+        $this->assertTrue((new \ReflectionClass(ContentListSkill::class))->getAttributes(AsTool::class)[0]->newInstance()->readOnly);
     }
 
     #[Test]

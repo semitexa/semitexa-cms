@@ -37,7 +37,7 @@ use Semitexa\Core\Tool\ToolResult;
     summary: 'List the pages and collections of this site that can be edited.',
     useWhen: 'The user asks what content exists — "which pages do we have", "show me the events", "що в нас на сайті". Pass `collection` with a collection ref to page through its rows, `page` to move between pages, and `search` to narrow by title.',
     avoidWhen: 'They want to open one specific record for editing (use Content), or to change something.',
-    destructive: false,
+    readOnly: true,
     confirmation: ToolConfirmation::Never,
     exposeArguments: ['collection', 'search', 'page'],
     argumentHints: [
