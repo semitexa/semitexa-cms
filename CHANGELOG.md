@@ -7,7 +7,7 @@ next release tag. This file is machine-read by `update:changelog` and the OS
 
 It begins with 2026.12.30.0435; what earlier releases changed is in their tags and pull requests.
 
-## Unreleased
+## 2027.01.02.0615 — 2027-01-02
 
 ### Changed
 - The `content-list` tool is marked as one that changes nothing, so an assistant that asks before changes does not ask before it.
